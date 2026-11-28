@@ -1,25 +1,25 @@
-# Everything on a Mac: CUBE simulator + engine.
+# The engine on a Mac, talking to the real CUBE on the home network.
 #   docker compose up -d --build      start
 #   http://localhost:8089             web panel
 #   docker compose logs -f domovoy    watch the engine
-#   npm run sim:set -- "Дверь лоджии" open true   change a sensor (simulator is on localhost:8765)
 #   docker compose down               stop
-# To talk to the real CUBE instead, set CUBE_URL and CUBE_TOKEN for the domovoy service and drop "sim".
+# With the simulator instead: see the "sim" service below;
+#   npm run sim:set -- "Дверь лоджии" open true   change a sensor (simulator is on localhost:8765)
 # Secrets (TELEGRAM_BOT_TOKEN, TELEGRAM_CHATS, ANTHROPIC_API_KEY, PANEL_PASSWORD, PRESENCE_TOKEN) go into
 # data/docker/.env — the engine reads it at start, the same file as /data/.env on the Pi. Do not list them
 # here as ${VAR:-}: an empty variable from compose would win over the value in that file.
 services:
+  # Simulator only on request: docker compose --profile sim up -d, then in data/docker/config.yaml
+  # set cube.url: http://sim:8765 and CUBE_TOKEN=sim-token-0000 in data/docker/.env.
   sim:
     build: { context: ., target: sim }
+    profiles: [sim]
     ports: ["8765:8765"]
-    restart: unless-stopped   # иначе после перезапуска Docker движок остаётся без «CUBE»
+    restart: unless-stopped
 
+  # Real CUBE: address in data/docker/config.yaml (cube.url), token CUBE_TOKEN in data/docker/.env.
   domovoy:
     build: { context: ., target: app }
-    depends_on: [sim]
     ports: ["127.0.0.1:8089:8080"]   # веб-панель: http://localhost:8089 (8080 на Маке занят)
     volumes: ["./data/docker:/data"]
-    environment:
-      CUBE_URL: http://sim:8765
-      CUBE_TOKEN: sim-token-0000
     restart: unless-stopped
