@@ -118,8 +118,8 @@ test('offline and token-less devices are shown, with the reason', async (t) => {
   const bare = setup(dev.port, [], {});
   await bare.link.pollAll();
   assert.equal(bare.engine.deviceList().find((d) => d.id === 'xiaomi:hum')!.online, false);
-  assert.match(bare.link.status()[0]!.error ?? '', /XIAOMI_TOKEN_HUM/);
-  await assert.rejects(bare.link.write('xiaomi:hum', 'power', 'on'), /XIAOMI_TOKEN_HUM/);
+  assert.match(bare.link.status()[0]!.error ?? '', /нет токена/);
+  await assert.rejects(bare.link.write('xiaomi:hum', 'power', 'on'), /нет токена/);
 });
 
 test('Xiaomi TV: power from "isalive", off by the power key, remote keys as commands', async () => {

@@ -35,7 +35,7 @@ export function parseCookies(header: string | undefined): Map<string, string> {
 
 export class PanelAuth {
   private readonly store: Store;
-  private readonly hash: Buffer;
+  private hash: Buffer;
   private readonly now: () => number;
   private readonly fails = new Map<string, { count: number; lockedUntil: number }>();
 
@@ -44,6 +44,9 @@ export class PanelAuth {
     this.hash = sha256(password);
     this.now = now;
   }
+
+  // A new password from the panel: open sessions stay, the next login needs the new one.
+  setPassword(password: string): void { this.hash = sha256(password); }
 
   // Returns a session token, or an error the login form can show.
   login(password: unknown, client: string): { token: string } | { error: string; status: number } {

@@ -306,7 +306,7 @@ test('batch Г API: diagram with "now", what if over history, AI off without a k
     engine: h.engine, store: h.store, port: 0, host: '127.0.0.1', timezone: 'Asia/Tbilisi', password: PASSWORD, library,
     link: () => ({ connected: true, since: 0 }), simulator: () => false, cubeUrl: 'http://127.0.0.1:1',
     replay: (rule, hours) => replay({ store: h.store, rule, devices: h.engine.deviceList(), from: h.clock.now() - hours * 3_600_000, to: h.clock.now(), scenes: h.engine.scenes, timezone: 'Asia/Tbilisi' }),
-    ai: { drafter: null, house: () => { throw new Error('not used'); } },
+    ai: { drafter: () => null, house: () => { throw new Error('not used'); } },
   });
   const cookie = await loginCookie(panel.url);
   const post = async (path: string, body: unknown) => {
@@ -360,7 +360,7 @@ test('batch Д API: journal, «Принял» from the panel, settings, device p
   const health = new Health({ store: h.store, clock: h.clock, devices: () => h.engine.deviceList(), settings: () => loadSettings(h.store), notify: (t, m) => notifications.send(t, m) });
   const panel = await startPanel({
     engine: h.engine, store: h.store, port: 0, host: '127.0.0.1', timezone: 'Asia/Tbilisi', password: PASSWORD,
-    link: () => ({ connected: true, since: 0 }), simulator: () => false, cubeUrl: 'http://127.0.0.1:1', notifications, health, telegram: true, now: () => h.clock.now(),
+    link: () => ({ connected: true, since: 0 }), simulator: () => false, cubeUrl: 'http://127.0.0.1:1', notifications, health, telegram: () => true, now: () => h.clock.now(),
   });
   const cookie = await loginCookie(panel.url);
   const get = async (path: string) => (await fetch(`${panel.url}${path}`, { headers: { cookie } })).json() as Promise<any>;

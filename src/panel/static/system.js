@@ -1,11 +1,11 @@
-// "Система" tab: CUBE address and token, Telegram chats, rooms and own names, protected devices and door
+// "Система" tab: CUBE address and token, Telegram bot and chats, the Claude key, Xiaomi devices, rooms and own names, protected devices and door
 // sensors, backups, the engine log, and how to reach the panel from outside and from the phone's home screen.
 // One column of sections of the same width, like a settings screen; chips on top jump to a section.
 import { ago, api, clock, fill, h } from './dom.js';
 import { icon } from './icons.js';
 
 const size = (n) => (n > 1_048_576 ? `${(n / 1_048_576).toFixed(1).replace('.', ',')} МБ` : `${Math.max(1, Math.round(n / 1024))} КБ`);
-const SECTIONS = [['cube', 'CUBE'], ['telegram', 'Telegram'], ['rooms', 'Комнаты и имена'], ['devices', 'Устройства'], ['backups', 'Резервные копии'], ['access', 'Доступ'], ['log', 'Лог']];
+const SECTIONS = [['cube', 'CUBE'], ['telegram', 'Telegram'], ['ai', 'Claude'], ['xiaomi', 'Xiaomi'], ['rooms', 'Комнаты и имена'], ['devices', 'Устройства'], ['backups', 'Резервные копии'], ['access', 'Доступ'], ['log', 'Лог']];
 
 // A section: an icon in a circle, the title and, on the right, how it is doing.
 const section = (id, ic, title, status, ...body) => h('section', { class: 'card sys-card', id: `sys-${id}` },
@@ -47,7 +47,7 @@ export function createSystem(root, { onError, toast }) {
       t.state === 'waiting' ? h('p', { class: 'sys-wait' }, `Открой веб-консоль CUBE (${c.url}) — там появится окно с запросом доступа для «domovoy». Нажми «Готово». Жду до ${clock(t.until)}.`) : null,
       t.state === 'done' ? h('p', { class: 'ed-ok' }, 'Токен получен и сохранён в .env — движок подключился.') : null,
       t.state === 'failed' ? h('p', { class: 'ed-issue' }, `Токен не получен: ${t.error}`) : null,
-      c.urlFromEnv ? hint(`${c.simulator ? 'Сейчас это симулятор: адрес' : 'Адрес'} и токен заданы в docker-compose.yml (CUBE_URL, CUBE_TOKEN). Чтобы подключить настоящую CUBE, убери эти две строки и перезапусти — дальше адрес и токен задаются здесь.`) : null);
+      c.urlFromEnv ? hint(`${c.simulator ? 'Сейчас это симулятор: адрес' : 'Адрес'} задан переменной контейнера CUBE_URL. Нажми «Перенести в настройки» вверху страницы и убери переменную — дальше адрес и токен задаются здесь.`) : null);
   }
 
   function telegramCard() {
@@ -59,8 +59,17 @@ export function createSystem(root, { onError, toast }) {
         if (e.target.value) await api(`/api/system/people/${encodeURIComponent(e.target.value)}`, { chat: chat.id });
       }, 'Сохранено'),
     }, h('option', { value: '' }, 'чей — не указано'), t.people.map((p) => h('option', { value: p.id, selected: chat.person === p.id }, p.name)));
+    const s = data.settings?.telegram ?? { hasToken: t.enabled, fromContainer: false };
+    const tokenField = () => {
+      if (s.fromContainer) return field('Токен бота', h('span', { class: 'sys-value' }, 'задан в контейнере'));
+      const input = h('input', { type: 'password', class: 'sys-input', autocomplete: 'off', placeholder: s.hasToken ? 'сохранён — вставь новый, чтобы заменить' : '123456789:AA…', 'aria-label': 'Токен бота' });
+      return field('Токен бота', input, h('span', { class: 'sys-actions' },
+        h('button', { class: s.hasToken ? 'btn' : 'btn primary', onclick: run(async () => { if (input.value.trim()) await api('/api/system/telegram/token', { token: input.value }); }, 'Токен сохранён, бот перезапущен') }, 'Сохранить'),
+        s.hasToken ? twoStep('tg:off', 'Отключить', 'Точно?', run(() => api('/api/system/telegram/token', { token: null }), 'Бот отключён')) : null));
+    };
     return section('telegram', 'send', 'Telegram', t.enabled ? ['ok', t.bot ? `@${t.bot}` : 'бот на связи'] : ['bad', 'бот не подключён'],
-      t.enabled ? null : hint('Создай бота у @BotFather и добавь строку TELEGRAM_BOT_TOKEN=… в файл .env рядом с config.yaml, затем перезапусти движок.'),
+      tokenField(),
+      s.hasToken ? null : hint('Создай бота у @BotFather (/newbot), скопируй токен вида 123456789:AA… и вставь его сюда — бот запустится сразу.'),
       sub('Чаты, которые получают уведомления и могут командовать'),
       t.chats.length ? h('ul', { class: 'sys-list' }, t.chats.map((c) => h('li', { class: 'sys-item' },
         h('code', {}, String(c.id)), person(c),
@@ -69,7 +78,71 @@ export function createSystem(root, { onError, toast }) {
       t.pending.length ? h('ul', { class: 'sys-list' }, t.pending.map((p) => h('li', { class: 'sys-item' },
         h('span', { class: 'sys-grow' }, `${p.name}${p.username ? ` (@${p.username})` : ''} · ${clock(p.at)}`),
         t.fromEnv ? null : h('button', { class: 'btn primary', onclick: run(() => api('/api/system/telegram/chat', { id: p.id, add: true }), 'Чат добавлен') }, 'Добавить')))) : null,
-      t.fromEnv ? hint('Чаты заданы переменной TELEGRAM_CHATS — правь её в .env.') : t.enabled ? hint('Новый человек пишет боту /start — его чат появится здесь с кнопкой «Добавить».') : null);
+      t.fromEnv ? hint('Чаты заданы переменной контейнера TELEGRAM_CHATS — нажми «Перенести в настройки» вверху страницы.') : t.enabled ? hint('Новый человек пишет боту /start — его чат появится здесь с кнопкой «Добавить».') : null);
+  }
+
+  // Variables still set in the container (CUBE Docker menu): they win over the panel until moved.
+  function containerBanner() {
+    const vars = data.settings?.container ?? [];
+    if (!vars.length) return null;
+    const left = vars.filter((v) => !data.settings.adopted.includes(v));
+    if (!left.length) return h('section', { class: 'card sys-card sys-banner' },
+      h('p', { class: 'ed-ok sys-line' }, 'Значения перенесены в настройки.'),
+      hint(`Теперь удали переменные в настройках дополнения «Домовой» в CUBE (${vars.join(', ')}) и перезапусти контейнер — после этого всё правится здесь. Порт и папку /data не трогай.`));
+    return h('section', { class: 'card sys-card sys-banner' },
+      h('p', { class: 'sys-line' }, h('b', {}, 'Часть настроек задана переменными контейнера: '), vars.join(', '), '. Пока они там, панель их не меняет.'),
+      hint('«Перенести в настройки» сохранит эти значения здесь (файлы в /data). Потом удали переменные в настройках дополнения в CUBE и перезапусти контейнер — дальше всё правится в панели.'),
+      h('div', { class: 'sys-actions' }, h('button', { class: 'btn primary', onclick: run(async () => {
+        const r = await api('/api/system/adopt', {});
+        toast(`Перенесено: ${r.moved.length}. Теперь удали эти переменные в CUBE.`, 'notice');
+      }) }, 'Перенести в настройки')));
+  }
+
+  function aiCard() {
+    const a = data.settings?.ai;
+    if (!a) return null;
+    const key = h('input', { type: 'password', class: 'sys-input', autocomplete: 'off', disabled: a.fromContainer, placeholder: a.fromContainer ? 'задан в контейнере' : a.hasKey ? 'сохранён — вставь новый, чтобы заменить' : 'sk-ant-…', 'aria-label': 'Ключ Claude' });
+    const ws = h('input', { type: 'text', class: 'sys-input', value: a.workspace ?? '', placeholder: 'не обязательно', 'aria-label': 'Рабочее пространство' });
+    return section('ai', 'sparkle', 'Claude', a.enabled ? ['ok', a.model] : ['', 'выключено'],
+      hint('Ключ нужен для черновиков правил и сцен из обычных слов. Его выдаёт console.anthropic.com → API Keys.'),
+      field('Ключ', key, a.fromContainer ? null : h('span', { class: 'sys-actions' },
+        h('button', { class: a.hasKey ? 'btn' : 'btn primary', onclick: run(async () => { if (key.value.trim()) await api('/api/system/ai', { key: key.value }); }, 'Ключ сохранён') }, 'Сохранить'),
+        a.hasKey ? twoStep('ai:off', 'Убрать', 'Точно?', run(() => api('/api/system/ai', { key: null }), 'Черновики выключены')) : null)),
+      field('Workspace', ws, h('button', { class: 'btn', onclick: run(() => api('/api/system/ai', { workspace: ws.value || null }), 'Сохранено') }, 'Сохранить')));
+  }
+
+  let xiaomiEdit = null; // id being edited, '' for a new device
+  function xiaomiCard() {
+    const x = data.settings?.xiaomi;
+    if (!x) return null;
+    const online = x.devices.filter((d) => d.online).length;
+    const form = (d) => {
+      const isNew = !d;
+      const id = h('input', { type: 'text', class: 'sys-input', value: d?.id ?? '', disabled: !isNew, placeholder: 'vacuum', 'aria-label': 'id (латиница)' });
+      const name = h('input', { type: 'text', class: 'sys-input', value: d?.name ?? '', placeholder: 'Пылесос', 'aria-label': 'Имя' });
+      const host = h('input', { type: 'text', class: 'sys-input', value: d?.host ?? '', placeholder: '192.168.1.50', 'aria-label': 'IP-адрес' });
+      const kind = h('select', { 'aria-label': 'Тип' }, h('option', { value: 'miio', selected: d?.kind !== 'tv' }, 'Mi Home (miIO)'), h('option', { value: 'tv', selected: d?.kind === 'tv' }, 'Телевизор Xiaomi'));
+      const token = h('input', { type: 'password', class: 'sys-input', autocomplete: 'off', disabled: d?.tokenFromContainer, placeholder: d?.tokenFromContainer ? 'задан в контейнере' : d?.hasToken ? 'сохранён — оставь пустым' : '32 символа 0-9a-f', 'aria-label': 'Токен' });
+      const save = run(async () => {
+        await api('/api/system/xiaomi', { id: id.value.trim(), name: name.value, host: host.value, kind: kind.value, ...(token.value.trim() ? { token: token.value } : {}) });
+        xiaomiEdit = null;
+      }, 'Сохранено, опрашиваю устройство');
+      return h('div', { class: 'sys-xform' },
+        field('id', id), field('Имя', name), field('Адрес', host), field('Тип', kind), field('Токен', token),
+        hint('Токен — для пылесоса, увлажнителя и других устройств Mi Home (телевизору не нужен). Его можно достать из аккаунта Mi Home: npm run xiaomi -- help.'),
+        h('div', { class: 'sys-actions' }, h('button', { class: 'btn primary', onclick: save }, 'Сохранить'),
+          h('button', { class: 'btn', onclick: () => { xiaomiEdit = null; render(); } }, 'Отмена')));
+    };
+    const status = (d) => (d.online ? `в сети${d.model ? ` · ${d.model}` : ''}` : d.error ?? 'не отвечает');
+    return section('xiaomi', 'plug', 'Xiaomi', x.devices.length ? [online === x.devices.length ? 'ok' : 'bad', `в сети ${online} из ${x.devices.length}`] : ['', 'нет устройств'],
+      hint('Пылесос, увлажнитель, телевизор и другие устройства Xiaomi в той же сети: управление напрямую, без облака. Появляются в панели и в правилах рядом с устройствами CUBE.'),
+      x.devices.length ? h('ul', { class: 'sys-list' }, x.devices.map((d) => h('li', { class: 'sys-xdev' },
+        xiaomiEdit === d.id ? form(d) : h('div', { class: 'sys-item' },
+          h('span', { class: 'sys-grow' }, h('b', {}, d.name), h('span', { class: 'muted' }, ` · ${d.host} · `), h('span', { class: d.online ? 'muted' : 'ed-issue' }, status(d))),
+          x.fromContainer ? null : h('button', { class: 'btn', onclick: () => { xiaomiEdit = d.id; render(); } }, 'Изменить'),
+          x.fromContainer ? null : twoStep(`xiaomi:${d.id}`, 'Убрать', 'Точно убрать?', run(() => api('/api/system/xiaomi/remove', { id: d.id }), 'Убрано')))))) : null,
+      x.fromContainer ? hint('Список задан переменной контейнера XIAOMI_DEVICES — нажми «Перенести в настройки» вверху страницы.')
+        : xiaomiEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { xiaomiEdit = ''; render(); } }, 'Добавить устройство')));
   }
 
   function roomsCard() {
@@ -145,7 +218,12 @@ export function createSystem(root, { onError, toast }) {
   }
 
   function accessCard() {
-    return section('access', 'globe', 'Доступ снаружи, иконка и планшет', null,
+    const p = data.settings?.password;
+    const pw = h('input', { type: 'password', class: 'sys-input', autocomplete: 'new-password', placeholder: 'не короче 8 знаков', 'aria-label': 'Новый пароль панели' });
+    return section('access', 'globe', 'Пароль, доступ снаружи, иконка и планшет', null,
+      p ? sub('Пароль панели') : null,
+      p?.fromContainer ? hint('Пароль задан переменной контейнера PANEL_PASSWORD — нажми «Перенести в настройки» вверху страницы.')
+        : p ? h('div', { class: 'sys-add' }, pw, h('button', { class: 'btn', onclick: run(async () => { await api('/api/system/password', { password: pw.value }); }, 'Пароль изменён') }, 'Сменить')) : null,
       sub('Снаружи — через Tailscale'),
       hint('Это личная сеть между твоими устройствами, без открытия портов на роутере. Пароль панели остаётся.'),
       h('ol', { class: 'sys-steps' },
@@ -183,7 +261,7 @@ export function createSystem(root, { onError, toast }) {
       h('div', { class: 'sys-page' },
         h('h2', { class: 'ed-title sys-page-title' }, 'Система'),
         h('nav', { class: 'sys-nav', 'aria-label': 'Разделы системы' }, SECTIONS.map(([id, label]) => h('button', { class: 'chip-btn', onclick: () => jump(id) }, label))),
-        cubeCard(), telegramCard(), roomsCard(), devicesCard(), backupsCard(), accessCard(), logCard()));
+        containerBanner(), cubeCard(), telegramCard(), aiCard(), xiaomiCard(), roomsCard(), devicesCard(), backupsCard(), accessCard(), logCard()));
   }
 
   async function load() {

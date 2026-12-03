@@ -19,6 +19,8 @@ import { Store } from './store/db.ts';
 import { TelegramBot } from './telegram/bot.ts';
 import { applyPendingRestore, AutoBackup, backupDir, makeBackup } from './system/backup.ts';
 import { SystemControl } from './system/control.ts';
+import { mergeEnv, parseEnvFile } from './system/envfile.ts';
+import { Settings } from './system/settings.ts';
 import { XiaomiLink } from './xiaomi/link.ts';
 import { stateForSet } from './cube/normalize.ts';
 import { LogBuffer } from './system/logbuf.ts';
@@ -49,7 +51,12 @@ async function main(): Promise<void> {
   if (initIfMissing(configPath)) {
     log(`Создал ${configPath} и папки rules, scenes рядом. Адрес CUBE и токен можно задать в панели: Система → CUBE.`);
   }
-  const config = loadConfig(configPath);
+  // Settings set from the panel live in .env next to config.yaml; the container's own variables win.
+  const envPath = join(dirname(resolve(configPath)), '.env');
+  const { env, fromContainer } = mergeEnv(parseEnvFile(envPath), process.env);
+  const config = loadConfig(configPath, env);
+  config.cubeUrlFromEnv = fromContainer.has('CUBE_URL');
+  config.chatsFromEnv = fromContainer.has('TELEGRAM_CHATS');
   // Engine is created below; the library only calls back into it after start.
   let engineRef: Engine | undefined;
   const library = new Library({
@@ -93,19 +100,38 @@ async function main(): Promise<void> {
     onChange: () => panel?.changed(),
   });
   const link = cubeLink.link;
-  const xiaomi = new XiaomiLink({
-    devices: config.xiaomi.devices, tokens: config.xiaomiTokens, sink: engine, log,
-    cacheDir: join(dirname(config.configPath), 'miot-specs'), pollMs: config.xiaomi.poll_seconds * 1000,
-  });
-  if (xiaomi.size) void xiaomi.start(abort.signal).catch((e) => log(`Xiaomi: ${(e as Error).message}`));
+  // Xiaomi devices are rebuilt whenever they are edited in the panel; a stale link's late polls are dropped.
+  let xiaomi!: XiaomiLink;
+  let xiaomiAbort: AbortController | undefined;
+  const startXiaomi = () => {
+    const before = xiaomi ? xiaomi.status().map((s) => s.id) : [];
+    xiaomiAbort?.abort();
+    const next: XiaomiLink = new XiaomiLink({
+      devices: config.xiaomi.devices, tokens: config.xiaomiTokens, log,
+      sink: { upsertDevice: (d) => (xiaomi === next ? engine.upsertDevice(d) : Promise.resolve()) },
+      cacheDir: join(dirname(config.configPath), 'miot-specs'), pollMs: config.xiaomi.poll_seconds * 1000,
+    });
+    xiaomi = next;
+    for (const id of before) if (!config.xiaomi.devices[id]) void engine.handleCubeEvent({ type: 'removed', id: `xiaomi:${id}` });
+    xiaomiAbort = new AbortController();
+    if (next.size) void next.start(AbortSignal.any([abort.signal, xiaomiAbort.signal])).catch((e) => log(`Xiaomi: ${(e as Error).message}`));
+  };
+  startXiaomi();
   const health = new Health({
     store, clock: realClock, devices: () => engine.deviceList(), log, settings: () => loadSettings(store),
     notify: (text, meta) => notifications.send(text, meta),
   });
 
-  if (config.telegramToken) {
+  // The bot is restarted when its token changes in the panel.
+  let botAbort: AbortController | undefined;
+  const startBot = (token: string | null) => {
+    botAbort?.abort();
+    botAbort = undefined;
+    bot = undefined;
+    if (!token) { log('Telegram выключен: нет токена бота (Система → Telegram).'); return; }
+    botAbort = new AbortController();
     bot = new TelegramBot({
-      token: config.telegramToken, chats: config.telegram.chats, log,
+      token, chats: config.telegram.chats, log,
       handlers: {
         ...createHandlers(engine, store, { now: () => Date.now(), timezone: config.timezone, link: () => link }),
         // A chat linked to a person in config signs with that name ("Антон"), otherwise the Telegram name.
@@ -113,34 +139,52 @@ async function main(): Promise<void> {
       },
     });
     if (!config.telegram.chats.length) log('Telegram: список чатов пуст — напиши боту /start: он пришлёт chat id, и id появится здесь в логе.');
-    void bot.run(abort.signal);
-  } else log('Telegram выключен: нет TELEGRAM_BOT_TOKEN.');
+    void bot.run(AbortSignal.any([abort.signal, botAbort.signal]));
+  };
+  startBot(config.telegramToken ?? null);
   notifications.resume(); // urgent notifications still waiting for «Принял» keep repeating after a restart
 
-  const drafter = config.anthropicKey
-    ? new Drafter({
-      apiKey: config.anthropicKey, workspaceId: config.anthropicWorkspace, model: config.ai.model, effort: config.ai.effort,
-      check: (kind, yaml) => library.check(kind, { yaml }),
-    })
-    : null;
-  log(drafter ? `ИИ-черновики: ${config.ai.model}` : 'ИИ-черновики выключены: нет ANTHROPIC_API_KEY.');
+  const makeDrafter = () => {
+    const d = config.anthropicKey
+      ? new Drafter({
+        apiKey: config.anthropicKey, workspaceId: config.anthropicWorkspace, model: config.ai.model, effort: config.ai.effort,
+        check: (kind, yaml) => library.check(kind, { yaml }),
+      })
+      : null;
+    log(d ? `ИИ-черновики: ${config.ai.model}` : 'ИИ-черновики выключены: нет ключа Claude (Система → Claude).');
+    return d;
+  };
+  let drafter = makeDrafter();
+  const passwordFile = join(dirname(resolve(configPath)), 'panel-password.txt');
+  const settings = new Settings({
+    config, envPath, passwordFile, fromContainer, containerEnv: process.env,
+    apply: {
+      telegram: startBot,
+      ai: () => { drafter = makeDrafter(); },
+      xiaomi: startXiaomi,
+      password: (pw) => panel?.setPassword(pw),
+    },
+    telegramBot: () => bot?.username() ?? null,
+    aiEnabled: () => !!drafter,
+    xiaomiStatus: () => xiaomi.status(),
+    event: (text) => { store.addEvent(Date.now(), 'manual', 'system', `Панель: ${text}`); panel?.changed(); },
+  });
 
   const paths = { configPath: config.configPath, rulesDir: config.rules_dir, scenesDir: config.scenes_dir, dbPath: config.db };
   const backups = new AutoBackup({ dir: backupDir(config.configPath), make: () => makeBackup(paths, store, true) });
   const system = new SystemControl({
     config, store, engine, library, link: cubeLink, bot: () => bot, logs, backups, paths, startedAt,
-    envPath: join(dirname(config.configPath), '.env'),
+    envPath, settings,
     // A clean stop; Docker's restart policy (restart: unless-stopped) starts the engine again.
     restart: () => setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300),
     onChange: () => panel?.changed(),
   });
 
   if (config.panel.enabled) {
-    const passwordFile = join(dirname(resolve(configPath)), 'panel-password.txt');
-    const { password, generated } = resolvePassword(process.env.PANEL_PASSWORD, passwordFile);
+    const { password, generated } = resolvePassword(env.PANEL_PASSWORD, passwordFile);
     panel = await startPanel({
       engine, store, port: config.panel.port, host: config.panel.host, timezone: config.timezone, log, password,
-      presenceToken: config.presenceToken, library, notifications, health, telegram: !!bot,
+      presenceToken: config.presenceToken, library, notifications, health, telegram: () => !!bot,
       link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms,
       replay: (rule, hours) => replay({
         store, rule, devices: engine.deviceList(), from: Date.now() - hours * 3_600_000, to: Date.now(),
@@ -148,7 +192,7 @@ async function main(): Promise<void> {
         protectedDevices: config.protected, deviceSettings: config.devices,
       }),
       ai: {
-        drafter,
+        drafter: () => drafter,
         house: () => ({
           devices: engine.deviceList(), vars: engine.varList(), protected: config.protected,
           scenes: engine.scenes.map((x) => ({ id: x.id, name: x.name })), rules: engine.rules.map((r) => ({ id: r.id, name: r.name })),
@@ -156,7 +200,7 @@ async function main(): Promise<void> {
         }),
       },
     });
-    log(`Веб-панель: порт ${config.panel.port}; пароль ${process.env.PANEL_PASSWORD ? 'из PANEL_PASSWORD' : `в файле ${passwordFile}${generated ? ' (создан сейчас)' : ''}`}`);
+    log(`Веб-панель: порт ${config.panel.port}; пароль ${env.PANEL_PASSWORD ? 'из PANEL_PASSWORD' : `в файле ${passwordFile}${generated ? ' (создан сейчас)' : ''}`}`);
   }
 
   store.addEvent(Date.now(), 'system', 'engine', `Движок запущен, правил: ${rules.length}`);

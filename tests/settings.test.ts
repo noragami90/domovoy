@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { loadConfig } from '../src/config.ts';
+import { mergeEnv, parseEnvFile, saveEnvValue } from '../src/system/envfile.ts';
+import { Settings } from '../src/system/settings.ts';
+
+const BOT = `123456789:${'A'.repeat(35)}`;
+const MI = '00112233445566778899aabbccddeeff';
+
+function setup(fileEnv: Record<string, string> = {}, container: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'domovoy-set-'));
+  const configPath = join(dir, 'config.yaml');
+  const envPath = join(dir, '.env');
+  writeFileSync(configPath, '# my house\ncube: { url: "http://192.168.1.5" }\n');
+  for (const [k, v] of Object.entries(fileEnv)) saveEnvValue(envPath, k, v);
+  const { env, fromContainer } = mergeEnv(parseEnvFile(envPath), container);
+  const config = loadConfig(configPath, env);
+  const applied: string[] = [];
+  const events: string[] = [];
+  const settings = new Settings({
+    config, envPath, passwordFile: join(dir, 'panel-password.txt'), fromContainer, containerEnv: container,
+    apply: {
+      telegram: (t) => applied.push(`telegram:${t ? 'on' : 'off'}`),
+      ai: (k) => applied.push(`ai:${k ? 'on' : 'off'}`),
+      xiaomi: () => applied.push('xiaomi'),
+      password: () => applied.push('password'),
+    },
+    telegramBot: () => null, aiEnabled: () => !!config.anthropicKey, xiaomiStatus: () => [], event: (t) => events.push(t),
+  });
+  return { dir, configPath, envPath, config, settings, applied, events, env: () => parseEnvFile(envPath), yaml: () => readFileSync(configPath, 'utf8') };
+}
+
+test('.env: values replaced, removed, kept private; the container wins', () => {
+  const s = setup({ A_KEY: 'one', B_KEY: '"quoted"' });
+  saveEnvValue(s.envPath, 'A_KEY', 'two');
+  assert.deepEqual(s.env(), { B_KEY: 'quoted', A_KEY: 'two' });
+  saveEnvValue(s.envPath, 'A_KEY', null);
+  assert.deepEqual(s.env(), { B_KEY: 'quoted' });
+  assert.equal(statSync(s.envPath).mode & 0o777, 0o600);
+  assert.throws(() => saveEnvValue(s.envPath, 'bad key', 'x'), /странное имя/);
+  assert.throws(() => saveEnvValue(s.envPath, 'A_KEY', 'a\nB=1'), /одна строка/);
+  const { env, fromContainer } = mergeEnv({ X: 'file', Y: 'file' }, { X: 'container', Z: '' });
+  assert.equal(env.X, 'container');
+  assert.equal(env.Y, 'file');
+  assert.deepEqual([...fromContainer], ['X']);
+});
+
+test('settings: Telegram token and Claude key go to .env and apply at once', () => {
+  const s = setup();
+  assert.throws(() => s.settings.setTelegramToken('nope'), /@BotFather/);
+  s.settings.setTelegramToken(BOT);
+  assert.equal(s.env().TELEGRAM_BOT_TOKEN, BOT);
+  assert.equal(s.config.telegramToken, BOT);
+  s.settings.setAnthropic(`sk-ant-${'x'.repeat(30)}`, undefined);
+  assert.ok(s.settings.overview().ai.hasKey);
+  s.settings.setTelegramToken(null);
+  assert.equal(s.env().TELEGRAM_BOT_TOKEN, undefined);
+  assert.deepEqual(s.applied, ['telegram:on', 'ai:on', 'telegram:off']);
+  assert.ok(!s.yaml().includes(BOT), 'secrets never reach config.yaml');
+});
+
+test('settings: Xiaomi devices in config.yaml, their tokens in .env', () => {
+  const s = setup();
+  assert.throws(() => s.settings.saveXiaomi('Bad Id', { name: 'x', host: '1.2.3.4' }), /латиница/);
+  assert.throws(() => s.settings.saveXiaomi('hum', { name: 'Увлажнитель', host: '1.2.3.4' }, 'short'), /32 шестнадцатеричных/);
+  s.settings.saveXiaomi('hum', { name: 'Увлажнитель', host: '192.168.1.50' }, MI.toUpperCase());
+  s.settings.saveXiaomi('tv', { name: 'Телевизор', host: '192.168.1.51', kind: 'tv' });
+  assert.match(s.yaml(), /# my house/, 'comments survive');
+  assert.match(s.yaml(), /hum:\s*\n\s*name: Увлажнитель\s*\n\s*host: 192\.168\.1\.50/);
+  assert.equal(s.env().XIAOMI_TOKEN_HUM, MI);
+  const again = loadConfig(s.configPath, s.env());
+  assert.equal(again.xiaomi.devices.tv!.kind, 'tv');
+  assert.equal(again.xiaomiTokens.hum, MI);
+  const o = s.settings.overview().xiaomi.devices;
+  assert.deepEqual(o.map((d) => [d.id, d.hasToken]), [['hum', true], ['tv', true]]);
+  s.settings.saveXiaomi('hum', { name: 'Увлажнитель в спальне', host: '192.168.1.50' }); // token kept
+  assert.equal(s.env().XIAOMI_TOKEN_HUM, MI);
+  s.settings.removeXiaomi('hum');
+  assert.equal(s.env().XIAOMI_TOKEN_HUM, undefined);
+  assert.doesNotMatch(s.yaml(), /hum:/);
+  assert.equal(s.applied.filter((a) => a === 'xiaomi').length, 4);
+});
+
+test('settings: container variables are shown, guarded, and adopted into the files', () => {
+  const container = {
+    PATH: '/usr/bin', CUBE_URL: 'http://192.168.1.9', TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHATS: '42',
+    PANEL_PASSWORD: 'correct-horse', XIAOMI_DEVICES: 'vacuum=Пылесос@192.168.1.60', XIAOMI_TOKEN_VACUUM: MI,
+  };
+  const s = setup({}, container);
+  const o = s.settings.overview();
+  assert.deepEqual(o.container, ['CUBE_URL', 'PANEL_PASSWORD', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHATS', 'XIAOMI_DEVICES', 'XIAOMI_TOKEN_VACUUM']);
+  assert.ok(o.telegram.fromContainer && o.password.fromContainer && o.xiaomi.fromContainer);
+  assert.throws(() => s.settings.setTelegramToken(BOT), /Перенести в настройки/);
+  assert.throws(() => s.settings.setPassword('another-one'), /PANEL_PASSWORD/);
+  assert.throws(() => s.settings.saveXiaomi('tv', { name: 'ТВ', host: '1.2.3.4' }), /XIAOMI_DEVICES/);
+
+  const moved = s.settings.adopt();
+  assert.equal(moved.length, 6);
+  assert.deepEqual(s.settings.overview().adopted, o.container);
+  assert.equal(s.env().TELEGRAM_BOT_TOKEN, BOT);
+  assert.equal(s.env().XIAOMI_TOKEN_VACUUM, MI);
+  assert.equal(readFileSync(join(s.dir, 'panel-password.txt'), 'utf8').trim(), 'correct-horse');
+  // Without the container's variables the files alone give the same settings.
+  const alone = loadConfig(s.configPath, s.env());
+  assert.equal(alone.cube.url, 'http://192.168.1.9');
+  assert.deepEqual(alone.telegram.chats, [42]);
+  assert.equal(alone.xiaomi.devices.vacuum!.name, 'Пылесос');
+  assert.equal(alone.xiaomiTokens.vacuum, MI);
+  assert.equal(alone.telegramToken, BOT);
+});
+
+test('settings: the panel password is checked and saved', () => {
+  const s = setup();
+  assert.throws(() => s.settings.setPassword('short'), /8 знаков/);
+  s.settings.setPassword('long enough pw');
+  assert.equal(readFileSync(join(s.dir, 'panel-password.txt'), 'utf8'), 'long enough pw\n');
+  assert.deepEqual(s.applied, ['password']);
+});

@@ -69,15 +69,15 @@ export interface PanelOptions {
   fetchImpl?: typeof fetch;
   log?: (msg: string) => void;
   replay?: (rule: Rule, hours: number) => Promise<ReplayResult>;
-  ai?: { drafter: Drafter | null; house: () => HouseContext };
+  ai?: { drafter: () => Drafter | null; house: () => HouseContext };
   notifications?: Notifications;
   health?: Health;
-  telegram?: boolean; // is there a bot to deliver notifications
+  telegram?: () => boolean; // is there a bot to deliver notifications
   system?: SystemControl;
   rooms?: () => string[];
 }
 
-export interface Panel { url: string; changed(): void; close(): Promise<void> }
+export interface Panel { url: string; changed(): void; setPassword(password: string): void; close(): Promise<void> }
 
 const STATIC: Record<string, [file: string, type: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -293,7 +293,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
   // One draft at a time: each one is a paid Claude request.
   let drafting = false;
   async function postDraft(body: Record<string, unknown>, res: ServerResponse): Promise<void> {
-    const drafter = o.ai?.drafter;
+    const drafter = o.ai?.drafter();
     if (!o.ai || !drafter) throw new HttpError(409, 'ИИ выключен: нет ANTHROPIC_API_KEY');
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (text.length < 5 || text.length > 1000) throw new HttpError(400, 'опиши правило словами: от 5 до 1000 знаков');
@@ -318,7 +318,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
       const f = url.searchParams.get('filter');
       const filter = f === 'urgent' || f === 'pending' ? f : 'all';
       const items = store.notifications({ filter, before: Number(url.searchParams.get('before')) || undefined, limit: 50 });
-      return json(res, 200, { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null, settings: loadSettings(store), telegram: !!o.telegram });
+      return json(res, 200, { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null, settings: loadSettings(store), telegram: !!o.telegram?.() });
     }
     if (path.startsWith('/api/devices/')) {
       const page = devicePage(engine, store, o.health, decodeURIComponent(path.slice('/api/devices/'.length)), o.rooms?.());
@@ -326,7 +326,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
       return json(res, 200, page);
     }
     if (path === '/api/ai') {
-      const d = o.ai?.drafter;
+      const d = o.ai?.drafter();
       return json(res, 200, d ? { enabled: true, model: d.model } : { enabled: false, hint: 'Добавь ANTHROPIC_API_KEY в файл .env рядом с config.yaml и перезапусти движок.' });
     }
     if (path === '/api/library') {
@@ -425,6 +425,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
       resolve({
         url: `http://127.0.0.1:${port}`,
         changed,
+        setPassword: (pw) => auth.setPassword(pw),
         close: () => new Promise((r) => {
           clearInterval(heartbeat);
           if (pending) clearTimeout(pending);

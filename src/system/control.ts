@@ -1,6 +1,5 @@
 // What the panel's "Система" tab can do: settings written to config.yaml and applied at once,
 // the CUBE address and token, backups, the log. Secrets go to .env, never to config.yaml.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Config } from '../config.ts';
 import type { CubeLink, LinkInfo } from '../cube/link.ts';
 import type { Engine } from '../engine/engine.ts';
@@ -10,6 +9,8 @@ import type { Store } from '../store/db.ts';
 import type { PendingChat, TelegramBot } from '../telegram/bot.ts';
 import { makeBackup, readBackup, restoreBackup, stamp, type AutoBackup, type BackupPaths, type RestoreResult } from './backup.ts';
 import { editConfigFile, setList, setValue } from './config-file.ts';
+import { saveEnvValue } from './envfile.ts';
+import type { Settings, SettingsOverview } from './settings.ts';
 import type { LogBuffer } from './logbuf.ts';
 
 export interface SystemDeps {
@@ -26,6 +27,7 @@ export interface SystemDeps {
   startedAt: number;
   restart: () => void;
   onChange?: () => void;
+  settings?: Settings; // Telegram/Claude/Xiaomi/password set from the panel
 }
 
 export interface SystemOverview {
@@ -44,16 +46,11 @@ export interface SystemOverview {
     rooms: string[];
   };
   backups: { dir: string; local: { name: string; size: number; ts: number }[] };
+  settings: SettingsOverview | null;
 }
 
 const SWITCH = /^(power|toggle\.\w+)$/;
 const norm = (s: string) => s.trim().toLowerCase();
-
-// KEY=value in .env: replaced or appended; the file stays private.
-export function saveEnvValue(path: string, key: string, value: string): void {
-  const lines = existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((l) => l.trim() !== '' && !l.startsWith(`${key}=`)) : [];
-  writeFileSync(path, [...lines, `${key}=${value}`, ''].join('\n'), { mode: 0o600 });
-}
 
 export class SystemControl {
   private readonly d: SystemDeps;
@@ -88,7 +85,13 @@ export class SystemControl {
         rooms: config.rooms,
       },
       backups: { dir: this.d.backups.dir, local: this.d.backups.list() },
+      settings: this.d.settings?.overview() ?? null,
     };
+  }
+
+  get settings(): Settings {
+    if (!this.d.settings) throw new Error('настройки недоступны');
+    return this.d.settings;
   }
 
   logTail(n = 300): string[] { return this.d.logs.tail(n); }
@@ -174,7 +177,7 @@ export class SystemControl {
 
   setChat(id: number, add: boolean): void {
     const { config } = this.d;
-    if (config.chatsFromEnv) throw new Error('чаты заданы переменной TELEGRAM_CHATS — правь её в .env');
+    if (config.chatsFromEnv) throw new Error('чаты заданы переменной контейнера TELEGRAM_CHATS — нажми «Перенести в настройки» и убери её в CUBE');
     if (!Number.isSafeInteger(id) || id === 0) throw new Error('chat id — целое число');
     const chats = add ? [...new Set([...config.telegram.chats, id])] : config.telegram.chats.filter((c) => c !== id);
     editConfigFile(config.configPath, setList(['telegram', 'chats'], chats));
@@ -219,7 +222,7 @@ export class SystemControl {
 
   async setCubeUrl(url: string): Promise<{ name?: string; fw_version?: string }> {
     const { config } = this.d;
-    if (config.cubeUrlFromEnv) throw new Error('адрес задан переменной CUBE_URL (docker-compose) — панель его не меняет');
+    if (config.cubeUrlFromEnv) throw new Error('адрес задан переменной контейнера CUBE_URL — нажми «Перенести в настройки» и убери её в CUBE');
     const clean = url.trim().replace(/\/+$/, '');
     if (!/^https?:\/\/[^\s/]+$/.test(clean)) throw new Error('адрес вида http://192.168.1.20');
     const info = await this.d.link.probe(clean).catch((err) => { throw new Error(`CUBE по адресу ${clean} не отвечает: ${(err as Error).message}`); });

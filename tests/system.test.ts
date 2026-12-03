@@ -12,6 +12,7 @@ import { Store } from '../src/store/db.ts';
 import { applyPendingRestore, AutoBackup, makeBackup, readBackup } from '../src/system/backup.ts';
 import { SystemControl } from '../src/system/control.ts';
 import { LogBuffer } from '../src/system/logbuf.ts';
+import { Settings } from '../src/system/settings.ts';
 import { TelegramBot } from '../src/telegram/bot.ts';
 import { harness, scenarioDevices } from './helpers.ts';
 
@@ -43,12 +44,18 @@ async function setup(o: { token?: string; env?: NodeJS.ProcessEnv } = {}) {
   const paths = { configPath: config.configPath, rulesDir: config.rules_dir, scenesDir: config.scenes_dir, dbPath: join(root, 'domovoy.db') };
   const backups = new AutoBackup({ dir: join(root, 'backups'), make: () => makeBackup(paths, store, true) });
   let restarts = 0;
-  const sys = new SystemControl({
+  const hooks: { password?: (pw: string) => void } = {};
+  const settings = new Settings({
+    config, envPath: join(root, '.env'), passwordFile: join(root, 'panel-password.txt'), fromContainer: new Set(), containerEnv: {},
+    apply: { telegram: () => {}, ai: () => {}, xiaomi: () => {}, password: (pw) => hooks.password?.(pw) },
+    telegramBot: () => null, aiEnabled: () => false, xiaomiStatus: () => [], event: () => {},
+  });
+  const sys = new SystemControl({ settings,
     config, store, engine: h.engine, library, link, bot: () => bot, logs: new LogBuffer(), backups, paths,
     envPath: join(root, '.env'), startedAt: Date.now(), restart: () => { restarts += 1; },
   });
   const close = async () => { link.stop(); library.close(); await sim.close(); };
-  return { root, sim, config, store, h, link, bot, sys, backups, paths, close, restarts: () => restarts };
+  return { root, sim, config, store, h, link, bot, sys, backups, paths, close, hooks, restarts: () => restarts };
 }
 
 test('settings from the panel: written into config.yaml with comments kept, applied at once', async () => {
@@ -183,6 +190,19 @@ test('panel API: overview, protected devices, download a backup and upload it ba
     assert.ok(existsSync(join(s.config.rules_dir, 'garland.yaml')));
     assert.equal((await fetch(`${panel.url}/api/system/restore`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie }, body: 'мусор' })).status, 400);
     assert.equal((await fetch(`${panel.url}/api/system`)).status, 401, 'needs a session');
+
+    // Settings that used to be container variables: Xiaomi devices, the panel password.
+    assert.deepEqual(overview.settings.container, []);
+    assert.deepEqual(overview.settings.adopted, []);
+    const post = (path: string, body: unknown) => fetch(`${panel.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+    assert.equal((await post('/api/system/xiaomi', { id: 'Bad Id', name: 'x', host: '1.2.3.4' })).status, 400);
+    assert.equal((await post('/api/system/xiaomi', { id: 'tv', name: 'Телевизор', host: '192.168.1.51', kind: 'tv' })).status, 200);
+    assert.equal(s.config.xiaomi.devices.tv!.kind, 'tv');
+    s.hooks.password = (pw) => panel.setPassword(pw);
+    assert.equal((await post('/api/system/password', { password: 'new password 1' })).status, 200);
+    const tryLogin = (pw: string) => fetch(`${panel.url}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+    assert.equal((await tryLogin(password)).status, 401);
+    assert.equal((await tryLogin('new password 1')).status, 200);
   } finally { await panel.close(); await s.close(); }
 });
 

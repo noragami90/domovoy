@@ -60,7 +60,7 @@ export class XiaomiLink {
       }
       const token = o.tokens[id];
       const dev = token ? (o.connect ?? ((host, t) => new MiioDevice({ host, token: t })))(cfg.host, token) : null;
-      this.entries.set(xiaomiId(id), { id, cfg, dev, tv: null, profile: null, model: cfg.model ?? null, online: false, attrs: {}, error: token ? null : `нет токена: XIAOMI_TOKEN_${id.toUpperCase()} в .env`, lastSeenAt: null });
+      this.entries.set(xiaomiId(id), { id, cfg, dev, tv: null, profile: null, model: cfg.model ?? null, online: false, attrs: {}, error: token ? null : 'нет токена — впиши его в панели: Система → Xiaomi', lastSeenAt: null });
     }
   }
 

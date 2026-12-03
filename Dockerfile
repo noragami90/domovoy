@@ -24,4 +24,4 @@ FROM base AS app
 ENV DOMOVOY_CONFIG=/data/config.yaml
 VOLUME /data
 WORKDIR /data
-CMD ["node", "--disable-warning=ExperimentalWarning", "--env-file-if-exists=/data/.env", "/app/src/main.ts"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "/app/src/main.ts"]

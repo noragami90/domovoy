@@ -14,6 +14,12 @@
 //   POST /api/system/restore         the backup file as the request body (application/octet-stream)
 //   POST /api/system/restore-local   {"name": "domovoy-….backup.gz"}
 //   POST /api/system/restart
+//   POST /api/system/telegram/token  {"token": "123:AA…" | null}
+//   POST /api/system/ai              {"key"?: "sk-ant-…" | null, "workspace"?: "…" | null}
+//   POST /api/system/password        {"password": "…"}
+//   POST /api/system/xiaomi          {"id": "vacuum", "name": "Пылесос", "host": "192.168.1.50", "kind": "miio" | "tv", "token"?: "…" | null}
+//   POST /api/system/xiaomi/remove   {"id": "vacuum"}
+//   POST /api/system/adopt           copy the container's variables into the settings files
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SystemControl } from '../system/control.ts';
 import { HttpError, json, readJson, readRaw, SECURITY } from './http.ts';
@@ -83,6 +89,25 @@ export async function systemRoute(req: IncomingMessage, res: ServerResponse, pat
       if (typeof body.name !== 'string') throw new HttpError(400, 'нужно имя копии');
       return json(res, 200, { ok: true, ...await sys.restoreLocal(body.name) });
     }
+    const opt = (v: unknown) => (v === undefined ? undefined : typeof v === 'string' ? v : null);
+    if (path === '/api/system/telegram/token') { sys.settings.setTelegramToken(opt(body.token) ?? null); return json(res, 200, { ok: true }); }
+    if (path === '/api/system/ai') { sys.settings.setAnthropic(opt(body.key), opt(body.workspace)); return json(res, 200, { ok: true }); }
+    if (path === '/api/system/password') {
+      if (typeof body.password !== 'string') throw new HttpError(400, 'нужен password');
+      sys.settings.setPassword(body.password);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/xiaomi') {
+      if (typeof body.id !== 'string' || typeof body.name !== 'string' || typeof body.host !== 'string') throw new HttpError(400, 'нужны id, name и host');
+      sys.settings.saveXiaomi(body.id, { name: body.name, host: body.host, kind: body.kind === 'tv' ? 'tv' : 'miio' }, opt(body.token));
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/xiaomi/remove') {
+      if (typeof body.id !== 'string') throw new HttpError(400, 'нужен id');
+      sys.settings.removeXiaomi(body.id);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/adopt') return json(res, 200, { ok: true, moved: sys.settings.adopt() });
     if (path === '/api/system/restart') {
       json(res, 200, { ok: true });
       return sys.restart();

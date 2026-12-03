@@ -303,6 +303,9 @@ select { font: inherit; font-size: 0.86rem; padding: 4px 8px; border: 1px solid 
 .sys-grow { flex: 1; min-width: 160px; }
 .sys-list code { font-size: 0.82rem; background: var(--bg-2); border-radius: 6px; padding: 2px 7px; }
 .sys-room { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; }
+.sys-banner { border: 1px solid var(--accent, var(--line)); }
+.sys-xform { display: grid; gap: 8px; padding: 6px 0; }
+.sys-xdev { list-style: none; }
 .sys-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .sys-dev { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, 200px); align-items: start; gap: 10px; }
 .sys-dev-name { display: grid; gap: 3px; min-width: 0; }
