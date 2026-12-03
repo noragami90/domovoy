@@ -19,6 +19,8 @@ import { Store } from './store/db.ts';
 import { TelegramBot } from './telegram/bot.ts';
 import { applyPendingRestore, AutoBackup, backupDir, makeBackup } from './system/backup.ts';
 import { SystemControl } from './system/control.ts';
+import { XiaomiLink } from './xiaomi/link.ts';
+import { stateForSet } from './cube/normalize.ts';
 import { LogBuffer } from './system/logbuf.ts';
 
 const logs = new LogBuffer();
@@ -77,6 +79,8 @@ async function main(): Promise<void> {
   const engine: Engine = new Engine({
     rules, store, clock: realClock, notifier, log, onChange: () => panel?.changed(),
     actuator: (id, state): Promise<void> => cubeLink.actuator(id, state),
+    // Xiaomi devices go to their own link; everything else is a CUBE write as before.
+    writer: (d, attr, value): Promise<void> => (d.source === 'xiaomi' ? xiaomi.write(d.id, attr, value) : cubeLink.actuator(d.id, stateForSet(attr, value))),
     vars: config.vars, protectedDevices: config.protected, deviceSettings: config.devices,
     scenes, people: config.people, timezone: config.timezone, place: config.location,
   });
@@ -89,6 +93,11 @@ async function main(): Promise<void> {
     onChange: () => panel?.changed(),
   });
   const link = cubeLink.link;
+  const xiaomi = new XiaomiLink({
+    devices: config.xiaomi.devices, tokens: config.xiaomiTokens, sink: engine, log,
+    cacheDir: join(dirname(config.configPath), 'miot-specs'), pollMs: config.xiaomi.poll_seconds * 1000,
+  });
+  if (xiaomi.size) void xiaomi.start(abort.signal).catch((e) => log(`Xiaomi: ${(e as Error).message}`));
   const health = new Health({
     store, clock: realClock, devices: () => engine.deviceList(), log, settings: () => loadSettings(store),
     notify: (text, meta) => notifications.send(text, meta),

@@ -57,6 +57,7 @@ export class DeviceRegistry {
   load(list: CubeDevice[], now: number): void {
     const before = new Map(this.map);
     this.map.clear();
+    for (const d of before.values()) if (d.source) this.map.set(d.id, d); // other sources keep their devices
     for (const raw of list) {
       const dev = this.dress(toDevice(raw, this.contactMode(raw.name)));
       this.map.set(dev.id, dev);
@@ -66,6 +67,28 @@ export class DeviceRegistry {
       // First sight of a device (engine start): a snapshot, so a replay knows where history begins.
       else for (const [attr, v] of Object.entries(dev.attrs)) if (typeof v !== 'number') this.store.addChange(now, dev.id, attr, v);
     }
+  }
+
+  // A device from another source: new → added; known → online state and changed values applied.
+  upsert(dev: Device, now: number): DeviceChange | null {
+    const prev = this.map.get(dev.id);
+    if (!prev) {
+      this.dress(dev);
+      this.map.set(dev.id, dev);
+      this.recordSamples(dev.id, dev.attrs, now);
+      for (const [attr, v] of Object.entries(dev.attrs)) if (typeof v !== 'number') this.store.addChange(now, dev.id, attr, v);
+      return { device: dev };
+    }
+    prev.model = dev.model || prev.model;
+    if (prev.cubeName !== dev.cubeName) { prev.cubeName = dev.cubeName; this.dress(prev); }
+    let onlineChange: DeviceChange | null = null;
+    if (prev.online !== dev.online) {
+      this.store.addEvent(now, 'device', prev.id, `${prev.name}: ${dev.online ? 'снова в сети' : 'не в сети'}`);
+      prev.online = dev.online;
+      onlineChange = { device: prev, attr: 'online', value: dev.online };
+    }
+    const changed = Object.fromEntries(Object.entries(dev.attrs).filter(([k, v]) => prev.attrs[k] !== v));
+    return Object.keys(changed).length ? this.applyAttrs(prev.id, changed, now) : onlineChange;
   }
 
   // A replay starts from a reconstructed state: no feed, no samples, no history.

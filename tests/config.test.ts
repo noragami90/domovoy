@@ -32,3 +32,12 @@ test('config: unknown keys and bad URLs are rejected', () => {
   assert.throws(() => loadConfig(write('cube: { url: "not a url" }\n'), {}), /настройки не прошли проверку/);
   assert.throws(() => loadConfig(write('cube: { url: "http://x" }\nextra: 1\n'), {}), /настройки не прошли проверку/);
 });
+
+test('XIAOMI_DEVICES and XIAOMI_TOKEN_<ID> come from the environment', async () => {
+  const { parseXiaomiDevices } = await import('../src/config.ts');
+  assert.deepEqual(parseXiaomiDevices('vacuum=Пылесос@192.168.88.97; tv = Телевизор @ 192.168.88.143:tv'), {
+    vacuum: { name: 'Пылесос', host: '192.168.88.97', kind: 'miio' },
+    tv: { name: 'Телевизор', host: '192.168.88.143', kind: 'tv' },
+  });
+  assert.throws(() => parseXiaomiDevices('Пылесос 192.168.88.97'), /не понял/);
+});

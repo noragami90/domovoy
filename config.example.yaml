@@ -40,6 +40,17 @@ devices:
   "Дверь лоджии":
     contact_true_means: closed
 
+# Устройства Xiaomi (Mi Home) — напрямую по домашней сети, без облака. Ключ — короткий id латиницей.
+# Токен каждого устройства — строка XIAOMI_TOKEN_<ID> в .env (XIAOMI_TOKEN_VACUUM=…); достать токены
+# из аккаунта Mi Home: https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor (логин вводишь сам).
+# Проверка: npm run xiaomi -- check. Телевизору (kind: tv) токен не нужен.
+xiaomi:
+  poll_seconds: 30
+  devices: {}
+#    vacuum: { name: Пылесос, host: 192.168.1.50 }
+#    humidifier: { name: Увлажнитель, host: 192.168.1.51 }
+#    tv: { name: Телевизор, host: 192.168.1.52, kind: tv }
+
 # Веб-панель: правила, устройства, «почему». Без пароля — только для домашней сети.
 panel:
   port: 8080

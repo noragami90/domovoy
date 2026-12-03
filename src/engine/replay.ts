@@ -1,7 +1,7 @@
 // "What if": runs one rule card over recorded history in a sandbox engine with a fake clock.
 // Real devices and Telegram are never touched: actions are recorded, and a "set" only changes
 // the sandbox copy of the device (so "if" and "all_off" see it).
-import { flattenState, type Device, type Value } from '../cube/normalize.ts';
+import { flattenState, stateForSet, type Device, type Value } from '../cube/normalize.ts';
 import { describeEntry } from '../explain/explain.ts';
 import { conditionsOf, isDeviceCondition, isVarCondition, type Condition, type Rule, type Scene } from '../rules/schema.ts';
 import { Store, VAR_REF } from '../store/db.ts';
@@ -135,13 +135,17 @@ export async function replay(o: ReplayOptions): Promise<ReplayResult> {
       return r ? r.v.slice(firstAtOrAfter(r.ts, from), firstAtOrAfter(r.ts, to)) : sandbox.samples(id, attr, from, to);
     },
     notifier: async (text) => { notifications.push({ ts: clock.now(), text }); },
-    actuator: async (id, state) => {
-      const d = devices.find((x) => x.id === id);
-      const attrs = flattenState(state as never);
-      writes.push({ ts: clock.now(), device: d?.name ?? id, text: Object.entries(attrs).map(([k, v]) => `${k}=${v}`).join(', ') });
-      void engine.applyAttrs(id, attrs); // not awaited: we are inside the engine's queue
+    writer: async (d, attr, value) => {
+      if (!d.source) return record(d.id, flattenState(stateForSet(attr, value) as never));
+      record(d.id, { [attr]: value });
     },
+    actuator: async (id, state) => record(id, flattenState(state as never)),
   });
+  function record(id: string, attrs: Record<string, Value>): void {
+    const d = devices.find((x) => x.id === id);
+    writes.push({ ts: clock.now(), device: d?.name ?? id, text: Object.entries(attrs).map(([k, v]) => `${k}=${v}`).join(', ') });
+    void engine.applyAttrs(id, attrs); // not awaited: we are inside the engine's queue
+  }
   engine.restoreDevices(devices);
   await engine.start();
 

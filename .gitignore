@@ -2,6 +2,7 @@ node_modules/
 data/
 .env
 config.yaml
+miot-specs/
 .DS_Store
 # local data and secrets, wherever they end up
 .trash/

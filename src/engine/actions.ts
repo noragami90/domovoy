@@ -1,6 +1,6 @@
 // Runs the actions of a rule or a scene: switch devices, notify, set variables, turn everything off,
 // start another scene. Each action may have "if" — conditions checked right before it runs.
-import { stateForSet, type Device, type Value } from '../cube/normalize.ts';
+import type { Device, Value } from '../cube/normalize.ts';
 import type { NotifyMeta } from '../notify/notifications.ts';
 import type { Action, Condition } from '../rules/schema.ts';
 
@@ -10,7 +10,7 @@ export interface ActionHost {
   device(ref: string): Device;                 // resolves and refuses protected devices (throws)
   devices(): Device[];
   isProtected(device: Device): boolean;
-  actuator(deviceId: string, state: Record<string, unknown>): Promise<void>;
+  write(deviceId: string, attr: string, value: Value): Promise<void>; // the engine routes it to CUBE or Xiaomi
   notifier(text: string, meta?: NotifyMeta): Promise<void>;
   setVar(name: string, value: Value): void;
   runScene(id: string, owner: string, depth: number): Promise<ActionResult[]>;
@@ -42,7 +42,7 @@ async function allOff(host: ActionHost, except: string[]): Promise<string> {
     if (host.isProtected(d) || skip.has(d.name.toLowerCase()) || skip.has(d.cubeName.toLowerCase()) || skip.has(d.id.toLowerCase()) || !d.online) continue;
     for (const [attr, v] of Object.entries(d.attrs)) {
       if (!SWITCH.test(attr) || v !== 'on') continue;
-      await host.actuator(d.id, stateForSet(attr, 'off'));
+      await host.write(d.id, attr, 'off');
       done.push(attr === 'power' ? d.name : `${d.name} (канал ${attr.slice(7)})`);
     }
   }
@@ -60,7 +60,7 @@ export async function runActions(host: ActionHost, owner: string, list: Action[]
       }
       if ('notify' in a) await host.notifier(a.notify, { source: owner, urgent: a.urgent });
       else if ('set_var' in a) host.setVar(a.set_var.var, a.set_var.to);
-      else if ('set' in a) await host.actuator(host.device(a.set.device).id, stateForSet(a.set.attr, a.set.to));
+      else if ('set' in a) await host.write(host.device(a.set.device).id, a.set.attr, a.set.to);
       else if ('all_off' in a) label = await allOff(host, a.all_off.except);
       else {
         if (depth >= MAX_DEPTH) throw new Error('сцены вызывают друг друга слишком глубоко');

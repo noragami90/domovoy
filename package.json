@@ -1,6 +1,6 @@
 {
   "name": "domovoy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local automation engine next to eWeLink CUBE: rules CUBE can't do, explained in plain words",
   "type": "module",
@@ -14,7 +14,8 @@
     "sim:set": "node --disable-warning=ExperimentalWarning sim/cli.ts",
     "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "why": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/why.ts"
+    "why": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/why.ts",
+    "xiaomi": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/xiaomi.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",

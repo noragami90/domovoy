@@ -47,6 +47,17 @@ const configSchema = z.object({
     label: z.string().trim().min(1).max(60).optional(), // the panel's own name; CUBE is not touched
     room: z.string().trim().min(1).max(40).optional(),
   }).strict()).default({}),
+  // Xiaomi Wi-Fi devices over the local miIO protocol. Key: a short latin id; the token is
+  // XIAOMI_TOKEN_<ID> in .env (from the Mi Home account: npm run xiaomi -- help). Name and room as for CUBE devices.
+  xiaomi: z.object({
+    poll_seconds: z.number().int().min(5).max(3600).default(30),
+    devices: z.record(z.string().regex(/^[a-z0-9_]+$/, 'id устройства Xiaomi: латиница, цифры, _'), z.object({
+      name: z.string().trim().min(1).max(60),
+      host: z.string().trim().min(1),
+      model: z.string().optional(), // known model skips asking the device (miIO.info)
+      kind: z.enum(['miio', 'tv']).default('miio'), // tv: a Xiaomi TV, remote keys over HTTP, no token
+    }).strict()).default({}),
+  }).strict().default({ poll_seconds: 30, devices: {} }),
   // Rooms in the order they are shown.
   rooms: z.array(z.string().trim().min(1).max(40)).default([]),
 }).strict();
@@ -57,6 +68,7 @@ export type Config = z.output<typeof configSchema> & {
   presenceToken: string | undefined;
   anthropicKey: string | undefined;
   anthropicWorkspace: string | undefined;
+  xiaomiTokens: Record<string, string>; // XIAOMI_TOKEN_<ID> by device id
   configPath: string;
   cubeUrlFromEnv: boolean;  // CUBE_URL is set: the address is managed outside (docker-compose), the panel only shows it
   chatsFromEnv: boolean;
@@ -66,6 +78,16 @@ export type Config = z.output<typeof configSchema> & {
 export function checkConfig(raw: unknown): string | null {
   const r = configSchema.safeParse(raw);
   return r.success ? null : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+}
+
+export function parseXiaomiDevices(text: string): Record<string, { name: string; host: string; kind: 'miio' | 'tv' }> {
+  const out: Record<string, { name: string; host: string; kind: 'miio' | 'tv' }> = {};
+  for (const part of text.split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^([a-z0-9_]+)\s*=\s*(.+?)\s*@\s*([^\s:@]+)(?::(tv|miio))?$/.exec(part);
+    if (!m) throw new Error(`XIAOMI_DEVICES: не понял «${part}»; пример: vacuum=Пылесос@192.168.88.97;tv=Телевизор@192.168.88.143:tv`);
+    out[m[1]!] = { name: m[2]!, host: m[3]!, kind: (m[4] as 'tv' | 'miio' | undefined) ?? 'miio' };
+  }
+  return out;
 }
 
 export function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env): Config {
@@ -80,6 +102,9 @@ export function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env): 
   // Environment overrides, handy in containers: CUBE_URL, PANEL_PORT, TELEGRAM_CHATS=123,456.
   if (env.CUBE_URL) cfg.cube.url = env.CUBE_URL;
   if (env.PANEL_PORT && Number.isInteger(Number(env.PANEL_PORT))) cfg.panel.port = Number(env.PANEL_PORT);
+  // XIAOMI_DEVICES=vacuum=Пылесос@192.168.88.97;tv=Телевизор@192.168.88.143:tv — for containers whose
+  // config.yaml is out of reach (the CUBE Docker menu); adds to or replaces xiaomi.devices from the file.
+  if (env.XIAOMI_DEVICES) Object.assign(cfg.xiaomi.devices, parseXiaomiDevices(env.XIAOMI_DEVICES));
   if (env.TELEGRAM_CHATS) {
     const chats = env.TELEGRAM_CHATS.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n !== 0);
     if (chats.length) cfg.telegram.chats = chats;
@@ -94,6 +119,10 @@ export function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env): 
     presenceToken: env.PRESENCE_TOKEN || undefined,
     anthropicKey: env.ANTHROPIC_API_KEY || undefined,
     anthropicWorkspace: env.ANTHROPIC_WORKSPACE_ID || undefined,
+    xiaomiTokens: Object.fromEntries(Object.keys(cfg.xiaomi.devices).flatMap((id) => {
+      const t = env[`XIAOMI_TOKEN_${id.toUpperCase()}`]?.trim();
+      return t ? [[id, t]] : [];
+    })),
     configPath: resolve(path),
     cubeUrlFromEnv: !!env.CUBE_URL,
     chatsFromEnv: !!env.TELEGRAM_CHATS,

@@ -40,7 +40,8 @@ export interface EngineOptions {
   rules: Rule[];
   store: Store;
   clock: Clock;
-  actuator: (deviceId: string, state: Record<string, unknown>) => Promise<void>;
+  actuator: (deviceId: string, state: Record<string, unknown>) => Promise<void>; // CUBE payload
+  writer?: (device: Device, attr: string, value: Value) => Promise<void>;         // set: handles every write instead
   notifier: (text: string, meta?: NotifyMeta) => Promise<void>; // meta: who sent it, urgent or not
   vars?: Record<string, VarDef>;
   people?: Record<string, Person>;
@@ -122,6 +123,19 @@ export class Engine {
     this.o.onChange?.();
   }
 
+  // A device from another source (Xiaomi): added, or its values and online state refreshed.
+  upsertDevice(dev: Device): Promise<void> {
+    const change = this.devices.upsert(dev, this.o.clock.now());
+    if (change) this.o.onChange?.();
+    return change ? this.evaluateFor(change) : Promise.resolve();
+  }
+
+  private write(id: string, attr: string, value: Value): Promise<void> {
+    const device = this.devices.get(id);
+    if (this.o.writer && device) return this.o.writer(device, attr, value);
+    return this.o.actuator(id, stateForSet(attr, value));
+  }
+
   handleCubeEvent(e: CubeEvent): Promise<void> {
     const change = this.devices.apply(e, this.o.clock.now());
     this.o.onChange?.();
@@ -157,7 +171,7 @@ export class Engine {
   // Manual control from the panel or Telegram; the same protection as rule actions.
   async control(deviceRef: string, attr: string, value: Value, who: string): Promise<void> {
     const device = this.guardedDevice(deviceRef);
-    await this.o.actuator(device.id, stateForSet(attr, value));
+    await this.write(device.id, attr, value);
     this.o.store.addEvent(this.o.clock.now(), 'manual', device.id, `${who}: ${changeText(device.name, attr, value)}`);
     this.o.onChange?.();
   }
@@ -376,7 +390,7 @@ export class Engine {
       device: (ref) => this.guardedDevice(ref),
       devices: () => this.deviceList(),
       isProtected: (d) => this.isProtected(d),
-      actuator: (id, state) => this.o.actuator(id, state),
+      write: (id, attr, value) => this.write(id, attr, value),
       notifier: (text, meta) => this.o.notifier(text, meta),
       setVar: (name, value) => {
         const changed = this.vars.set(name, value, this.o.clock.now());

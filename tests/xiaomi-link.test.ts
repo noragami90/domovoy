@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { Device } from '../src/cube/normalize.ts';
+import { FakeClock } from '../src/engine/clock.ts';
+import { Engine } from '../src/engine/engine.ts';
+import { Store } from '../src/store/db.ts';
+import { MiioCodec, MiioDevice, parseHeader } from '../src/xiaomi/miio.ts';
+import { XiaomiLink } from '../src/xiaomi/link.ts';
+import type { RawSpec } from '../src/xiaomi/spec.ts';
+import { ruleYaml, scenarioDevices } from './helpers.ts';
+
+const TOKEN = '00112233445566778899aabbccddeeff';
+const MODEL = 'zhimi.humidifier.ca4';
+const spec = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/miot', `${MODEL}.json`), 'utf8')) as RawSpec;
+
+// A pretend humidifier: power siid 2/piid 1, humidity siid 3/piid 9, target 2/6. Keeps its own state.
+async function humidifier() {
+  const codec = new MiioCodec(TOKEN);
+  const state = new Map<string, unknown>([['2.1', false], ['3.9', 38], ['2.6', 50], ['3.7', 22.5]]);
+  const sock = dgram.createSocket('udp4');
+  let alive = true;
+  sock.on('message', (msg, r) => {
+    if (!alive) return;
+    const head = parseHeader(msg);
+    if (head.deviceId === 0xffffffff) {
+      const h = Buffer.alloc(32); h.writeUInt16BE(0x2131, 0); h.writeUInt16BE(32, 2); h.writeUInt32BE(77, 8); h.writeUInt32BE(100, 12);
+      return void sock.send(h, r.port, r.address);
+    }
+    const req = codec.unpack(msg).data as { id: number; method: string; params: { did: string; siid: number; piid: number; value?: unknown }[] };
+    let result: unknown;
+    if (req.method === 'miIO.info') result = { model: MODEL };
+    else if (req.method === 'get_properties') result = req.params.map((p) => ({ ...p, code: state.has(`${p.siid}.${p.piid}`) ? 0 : -4003, value: state.get(`${p.siid}.${p.piid}`) }));
+    else if (req.method === 'set_properties') { for (const p of req.params) state.set(`${p.siid}.${p.piid}`, p.value); result = req.params.map(() => ({ code: 0 })); }
+    sock.send(codec.pack(77, head.stamp, { id: req.id, result }), r.port, r.address);
+  });
+  await new Promise<void>((ok) => sock.bind(0, '127.0.0.1', ok));
+  const port = sock.address().port;
+  return { port, state, close: () => sock.close(), setAlive: (v: boolean) => { alive = v; } };
+}
+
+function setup(port: number, rules = [] as ReturnType<typeof ruleYaml>[], tokens: Record<string, string> = { hum: TOKEN }) {
+  const store = new Store(':memory:');
+  const clock = new FakeClock();
+  const cubeWrites: unknown[] = [];
+  let link: XiaomiLink;
+  const engine = new Engine({
+    rules, store, clock, notifier: async () => {},
+    actuator: async (id, state) => { cubeWrites.push({ id, state }); },
+    writer: async (d: Device, attr, value) => (d.source === 'xiaomi' ? link.write(d.id, attr, value) : void cubeWrites.push({ id: d.id, attr, value })),
+  });
+  engine.loadDevices(scenarioDevices());
+  link = new XiaomiLink({
+    devices: { hum: { name: 'Увлажнитель', host: '127.0.0.1' } }, tokens, sink: engine, cacheDir: '/nonexistent',
+    connect: (host, token) => new MiioDevice({ host, port, token, timeoutMs: 300, retries: 0 }),
+    spec: async () => spec,
+  });
+  return { engine, link, store, cubeWrites };
+}
+
+test('Xiaomi device appears in the engine with friendly attributes and survives a CUBE reload', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const { engine, link } = setup(dev.port);
+  await engine.start();
+  await link.pollAll();
+  const hum = engine.deviceList().find((d) => d.id === 'xiaomi:hum')!;
+  assert.equal(hum.name, 'Увлажнитель');
+  assert.equal(hum.category, 'humidifier');
+  assert.equal(hum.model, MODEL);
+  assert.equal(hum.online, true);
+  assert.deepEqual({ power: hum.attrs.power, humidity: hum.attrs.humidity, target: hum.attrs.target_humidity }, { power: 'off', humidity: 38, target: 50 });
+
+  engine.loadDevices(scenarioDevices()); // CUBE reconnect: the full CUBE list again
+  assert.ok(engine.deviceList().some((d) => d.id === 'xiaomi:hum'), 'not wiped by CUBE');
+  assert.equal(link.status()[0]!.online, true);
+});
+
+test('a rule turns the humidifier on when the air is dry; the panel writes too', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const rule = ruleYaml(`
+id: dry-air
+name: Сухой воздух
+when:
+  all:
+    - { device: Увлажнитель, attr: humidity, below: 40 }
+then:
+  - set: { device: Увлажнитель, attr: power, to: "on" }
+`);
+  const { engine, link, cubeWrites } = setup(dev.port, [rule]);
+  await engine.start();
+  await link.pollAll();
+  await engine.idle();
+  assert.equal(dev.state.get('2.1'), true, 'the device was switched on');
+  assert.equal(engine.deviceList().find((d) => d.id === 'xiaomi:hum')!.attrs.power, 'on');
+  assert.equal(cubeWrites.length, 0, 'nothing went to CUBE');
+
+  await engine.control('Увлажнитель', 'target_humidity', 60, 'панель');
+  assert.equal(dev.state.get('2.6'), 60);
+  await assert.rejects(engine.control('Увлажнитель', 'target_humidity', 99, 'панель'), /от 30 до 80/);
+});
+
+test('offline and token-less devices are shown, with the reason', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const { engine, link } = setup(dev.port);
+  await link.pollAll();
+  dev.setAlive(false);
+  await link.pollAll();
+  const hum = engine.deviceList().find((d) => d.id === 'xiaomi:hum')!;
+  assert.equal(hum.online, false);
+  assert.equal(hum.attrs.humidity, 38, 'last known values stay');
+  assert.match(link.status()[0]!.error ?? '', /нет ответа/);
+
+  const bare = setup(dev.port, [], {});
+  await bare.link.pollAll();
+  assert.equal(bare.engine.deviceList().find((d) => d.id === 'xiaomi:hum')!.online, false);
+  assert.match(bare.link.status()[0]!.error ?? '', /XIAOMI_TOKEN_HUM/);
+  await assert.rejects(bare.link.write('xiaomi:hum', 'power', 'on'), /XIAOMI_TOKEN_HUM/);
+});
+
+test('Xiaomi TV: power from "isalive", off by the power key, remote keys as commands', async () => {
+  let on = true;
+  const keys: string[] = [];
+  const fakeFetch = (async (url: string) => {
+    const u = new URL(url);
+    if (!on) throw new Error('ECONNREFUSED');
+    if (u.pathname === '/request') return new Response(JSON.stringify({ status: 0, msg: 'success' }));
+    const k = u.searchParams.get('keycode')!;
+    keys.push(k);
+    if (k === 'power') on = false;
+    return new Response(JSON.stringify({ status: 0 }));
+  }) as typeof fetch;
+  const store = new Store(':memory:');
+  let link: XiaomiLink;
+  const engine = new Engine({
+    rules: [], store, clock: new FakeClock(), notifier: async () => {}, actuator: async () => {},
+    writer: async (d, attr, value) => link.write(d.id, attr, value),
+  });
+  link = new XiaomiLink({ devices: { tv: { name: 'Телевизор', host: '127.0.0.1', kind: 'tv' } }, tokens: {}, sink: engine, cacheDir: '/nonexistent', fetchImpl: fakeFetch });
+  await link.pollAll();
+  const tv = () => engine.deviceList().find((d) => d.id === 'xiaomi:tv')!;
+  assert.equal(tv().category, 'television');
+  assert.equal(tv().attrs.power, 'on');
+
+  await engine.control('Телевизор', 'command', 'volumeup', 'панель');
+  await assert.rejects(engine.control('Телевизор', 'command', 'explode', 'панель'), /кнопки «explode» нет/);
+  await engine.control('Телевизор', 'power', 'off', 'панель');
+  assert.deepEqual(keys, ['volumeup', 'power']);
+  await link.pollAll();
+  assert.equal(tv().attrs.power, 'off');
+  assert.equal(tv().online, true, 'a sleeping TV is still a known device');
+  await engine.control('Телевизор', 'power', 'off', 'панель'); // already off: no key press
+  assert.deepEqual(keys, ['volumeup', 'power']);
+  await assert.rejects(engine.control('Телевизор', 'power', 'on', 'панель'), /включи пультом/);
+});
