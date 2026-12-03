@@ -164,7 +164,7 @@ async function main(): Promise<void> {
     session: decodeSession(env.XIAOMI_CLOUD), log,
     save: (s) => { if (!fromContainer.has('XIAOMI_CLOUD')) saveEnvValue(envPath, 'XIAOMI_CLOUD', s ? encodeSession(s) : null); panel?.changed(); },
   });
-  const maps = new VacuumMaps(() => cloud, Date.now, log);
+  const maps = new VacuumMaps(() => cloud, Date.now, log, join(dirname(resolve(config.db)), 'maps'));
   const settings = new Settings({
     config, envPath, passwordFile, fromContainer, containerEnv: process.env,
     apply: {

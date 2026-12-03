@@ -2,10 +2,12 @@
 // key parts the vacuum and the cloud give (wifi serial number from the vacuum itself, MAC and owner
 // from the cloud), parsed for the panel. Pictures are kept for a minute: the vacuum uploads a new one
 // every few seconds while cleaning, and rarely otherwise.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { MiioDevice } from './miio.ts';
 import { getProperties } from './miio.ts';
 import type { CloudDevice, XiaomiCloud } from './cloud.ts';
-import { parseIjaiMap, unpackIjai, type IjaiKeyParts, type MapPicture } from './ijai-map.ts';
+import { KeyMismatch, parseIjaiMap, unpackIjai, type IjaiKeyParts, type MapPicture } from './ijai-map.ts';
 
 const FRESH_MS = 60_000;
 const SN_LENGTHS = [18, 20];
@@ -35,14 +37,21 @@ export async function wifiSerials(dev: MiioDevice, ownerIds: string[]): Promise<
 
 type KeyParts = Omit<IjaiKeyParts, 'model' | 'deviceId'>;
 
+// Map files a vacuum keeps in the cloud: "0" and "1" (the newest upload may be either).
+const FILES = ['0', '1'];
+
 export class VacuumMaps {
   private readonly cache = new Map<string, { at: number; map: MapPicture }>();
-  private readonly keys = new Map<string, KeyParts>(); // the combination that worked, per device
+  private readonly keys = new Map<string, KeyParts>();          // the combination that worked, per vacuum
+  private readonly candidates = new Map<string, KeyParts[]>();  // all plausible combinations, per vacuum
   private readonly cloud: () => XiaomiCloud;
   private readonly now: () => number;
   private readonly log?: (msg: string) => void;
+  private readonly dir?: string;                                // where the last good map is kept
 
-  constructor(cloud: () => XiaomiCloud, now: () => number = Date.now, log?: (msg: string) => void) { this.cloud = cloud; this.now = now; this.log = log; }
+  constructor(cloud: () => XiaomiCloud, now: () => number = Date.now, log?: (msg: string) => void, dir?: string) {
+    this.cloud = cloud; this.now = now; this.log = log; this.dir = dir;
+  }
 
   async picture(deviceId: string, dev: MiioDevice | null, model: string | null, fresh = false): Promise<MapPicture> {
     const hit = this.cache.get(deviceId);
@@ -54,39 +63,69 @@ export class VacuumMaps {
     if (dev.id === null) await dev.call('miIO.info'); // the handshake tells the device id
     const did = String(dev.id);
     const info = await cloud.findDevice(did);
-    const raw = await cloud.mapFile(info);
-    const known = this.keys.get(did);
-    const tryKey = (k: KeyParts) => parseIjaiMap(unpackIjai(raw, { ...k, deviceId: did, model }));
+    const tryKey = (raw: Buffer, k: KeyParts) => parseIjaiMap(unpackIjai(raw, { ...k, deviceId: did, model }));
     let map: MapPicture | null = null;
-    if (known) { try { map = tryKey(known); } catch { this.keys.delete(did); } }
-    if (!map) {
-      const found = await this.findKey(dev, info, cloud.userId, raw.length, tryKey);
-      this.keys.set(did, found.key);
-      map = found.map;
+    const sizes: number[] = [];
+    for (const name of FILES) {
+      const raw = await cloud.mapFile(info, name).catch(() => null);
+      if (!raw) continue;
+      sizes.push(raw.length);
+      const keys = [...new Set([this.keys.get(did), ...await this.keyCandidates(dev, did, info, cloud.userId)].filter((k): k is KeyParts => !!k))];
+      for (const k of keys) {
+        try { map = tryKey(raw, k); } catch (e) {
+          if (e instanceof KeyMismatch) continue;
+          this.log?.(`Карта пылесоса: ключ подошёл, но карта не прочиталась — ${(e as Error).message} (файл ${raw.length} байт)`);
+          throw new Error(`карта не прочиталась: ${(e as Error).message}`);
+        }
+        if (this.keys.get(did) !== k) this.log?.(`Карта пылесоса: ключ подошёл (файл «${name}»)`);
+        this.keys.set(did, k);
+        break;
+      }
+      if (map) break;
     }
+    if (!map) {
+      // Uploads Mi Home asks for (opening the map in the app) are packed differently from the vacuum's own
+      // uploads during and after cleaning: show the last map that could be read, and say so.
+      this.log?.(`Карта пылесоса: свежие файлы карты (${sizes.join(', ') || 'нет'} байт) не расшифровались — показываю последнюю прочитанную`);
+      const last = hit?.map.takenAt ? hit.map : this.load(did);
+      if (last) {
+        const stale = { ...last, stale: true };
+        this.cache.set(deviceId, { at: this.now(), map: stale });
+        return stale;
+      }
+      throw new Error('в облаке сейчас карта, которую Mi Home выгрузил для себя, — её не расшифровать. Карта появится после следующей уборки (пылесос сам выгружает её по ходу)');
+    }
+    map = { ...map, takenAt: this.now() };
     this.cache.set(deviceId, { at: this.now(), map });
+    this.save(did, map);
     return map;
   }
 
-  // Every plausible combination of serial number, owner and MAC; the first that decrypts wins.
-  private async findKey(dev: MiioDevice, info: CloudDevice, userId: string | null, size: number, tryKey: (k: KeyParts) => MapPicture): Promise<{ key: KeyParts; map: MapPicture }> {
+  // Every plausible combination of serial number, owner and MAC (worked out once per vacuum).
+  private async keyCandidates(dev: MiioDevice, did: string, info: CloudDevice, userId: string | null): Promise<KeyParts[]> {
+    const known = this.candidates.get(did);
+    if (known) return known;
     const owners = [...new Set([info.owner, userId].filter((x): x is string => !!x))];
     const local = await dev.call<{ mac?: string }>('miIO.info').catch(() => null);
     const macs = [...new Set([info.mac, local?.mac].filter((x): x is string => !!x).map((m) => m.toUpperCase()))];
     if (!macs.length) throw new Error('ни облако, ни пылесос не назвали MAC — карту не расшифровать');
     const sns = await wifiSerials(dev, owners);
-    for (const sn of sns) {
-      for (const ownerId of owners) {
-        for (const mac of macs) {
-          try {
-            const map = tryKey({ wifiSn: sn.sn, ownerId, mac });
-            this.log?.(`Карта пылесоса: ключ подошёл (серийный номер ${sn.from}, владелец ${ownerId === info.owner ? 'дома' : 'аккаунта'}, MAC ${mac === info.mac.toUpperCase() ? 'из облака' : 'от пылесоса'})`);
-            return { key: { wifiSn: sn.sn, ownerId, mac }, map };
-          } catch { /* next combination */ }
-        }
-      }
-    }
-    this.log?.(`Карта пылесоса: ни один ключ не подошёл — серийных номеров ${sns.length} (${sns.map((s) => s.from).join(', ')}), владельцев ${owners.length}, MAC ${macs.length}, файл ${size} байт, регион ${info.server}`);
-    throw new Error('карта не расшифровалась ни одним ключом — подробности в логе (Система → Лог)');
+    const list = sns.flatMap((sn) => owners.flatMap((ownerId) => macs.map((mac) => ({ wifiSn: sn.sn, ownerId, mac }))));
+    this.candidates.set(did, list);
+    return list;
+  }
+
+  private file(did: string): string | null { return this.dir && /^\d+$/.test(did) ? join(this.dir, `vacuum-map-${did}.json`) : null; }
+
+  private save(did: string, map: MapPicture): void {
+    const f = this.file(did);
+    if (!f) return;
+    try { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(map)); } catch (e) { this.log?.(`Карта пылесоса: не сохранилась — ${(e as Error).message}`); }
+  }
+
+  private load(did: string): MapPicture | null {
+    const f = this.file(did);
+    if (!f || !existsSync(f)) return null;
+    try { return JSON.parse(readFileSync(f, 'utf8')) as MapPicture; } catch { return null; }
   }
 }

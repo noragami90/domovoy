@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createCipheriv } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
@@ -143,10 +144,22 @@ test('cloud map: the key combination is searched for and remembered', async () =
     mapFile: async () => file,
   };
   const logs: string[] = [];
-  const maps = new VacuumMaps(() => cloud as never, Date.now, (m) => logs.push(m));
+  const dir = mkdtempSync(join(tmpdir(), 'domovoy-maps-'));
+  const maps = new VacuumMaps(() => cloud as never, () => 1_000_000, (m) => logs.push(m), dir);
   const m = await maps.picture('xiaomi:vacuum', dev as never, good.model);
   assert.equal(m.mapName, 'Квартира');
-  assert.match(logs[0]!, /серийный номер 1\/5, владелец аккаунта, MAC от пылесоса/);
+  assert.equal(m.takenAt, 1_000_000);
+  assert.match(logs[0]!, /ключ подошёл/);
   await maps.picture('xiaomi:vacuum', dev as never, good.model, true);
   assert.equal(infoCalls, 1, 'the working key is remembered, not searched again');
+
+  // The cloud now holds an upload no key reads: the last good map is shown, marked stale — even after a restart.
+  cloud.mapFile = async () => Buffer.from(Buffer.alloc(64, 7).toString('base64'));
+  const again = new VacuumMaps(() => cloud as never, () => 2_000_000, (m) => logs.push(m), dir);
+  const stale = await again.picture('xiaomi:vacuum', dev as never, good.model);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.takenAt, 1_000_000);
+  assert.equal(stale.mapName, 'Квартира');
+  const empty = new VacuumMaps(() => cloud as never, Date.now, undefined, mkdtempSync(join(tmpdir(), 'domovoy-maps-')));
+  await assert.rejects(empty.picture('xiaomi:vacuum', dev as never, good.model), /после следующей уборки/);
 });

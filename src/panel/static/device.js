@@ -275,7 +275,8 @@ export function createDevicePage(root, { onError, toast, simulator }) {
       if (room !== null && r.rooms.some((x) => x.id === room)) { if (picked.has(room)) picked.delete(room); else picked.add(room); render(d); }
     });
     return h('figure', { class: 'vmap' }, canvas,
-      h('figcaption', { class: 'muted' }, [m.mapName, vmap.at ? `карта от ${clock(vmap.at)}` : null].filter(Boolean).join(' · '),
+      h('figcaption', { class: 'muted' }, [m.mapName, (m.takenAt ?? vmap.at) ? `карта от ${clock(m.takenAt ?? vmap.at)}` : null,
+        m.stale ? 'свежую карту из облака не прочитать — обновится после уборки' : null].filter(Boolean).join(' · '),
         h('button', { class: 'btn link', onclick: () => loadMap(d, true) }, 'обновить')));
   }
 

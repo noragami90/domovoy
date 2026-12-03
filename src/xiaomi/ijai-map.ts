@@ -4,7 +4,7 @@
 // open-source vacuum-map-parser-ijai (Apache-2.0). The result is a picture the panel draws on a canvas:
 // one byte per cell (room id / floor / wall), plus the charger, the robot, its path and room names.
 import { createCipheriv, createDecipheriv, createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { inflateRawSync, inflateSync, unzipSync } from 'node:zlib';
 
 export interface IjaiKeyParts { wifiSn: string; ownerId: string; deviceId: string; model: string; mac: string }
 
@@ -27,16 +27,27 @@ function model4(model: string): string {
   return m.length > 4 ? m.slice(-4) : m;
 }
 
+// The key did not fit (as opposed to a map that decrypted but could not be read).
+export class KeyMismatch extends Error {}
+
 // Cloud file → protobuf bytes.
 export function unpackIjai(raw: Buffer, p: IjaiKeyParts): Buffer {
   const text = raw.toString('latin1').trim();
   const data = /^[A-Za-z0-9+/=\s]+$/.test(text) ? Buffer.from(text, 'base64') : raw;
+  if (!data.length || data.length % 16) throw new Error(`файл карты странной длины (${data.length} байт) — не похож на зашифрованную карту`);
   const key = ijaiKey(p);
   const keyBytes = HEX_KEY.has(short(p.model)) ? Buffer.from(key, 'hex') : Buffer.from(key, 'utf8');
   const d = createDecipheriv('aes-128-ecb', keyBytes, null);
-  let hex: string;
-  try { hex = Buffer.concat([d.update(data), d.final()]).toString('utf8'); } catch { throw new Error('карта не расшифровалась — ключ не подошёл (другой владелец или MAC?)'); }
-  return inflateSync(Buffer.from(hex, 'hex'));
+  let plain: Buffer;
+  try { plain = Buffer.concat([d.update(data), d.final()]); } catch { throw new KeyMismatch('ключ не подошёл'); }
+  // Inside: the zlib stream as hex text (or, on some firmware, as bytes).
+  const text2 = plain.toString('latin1').trim();
+  const packed = /^[0-9a-fA-F]+$/.test(text2) && text2.length % 2 === 0 ? Buffer.from(text2, 'hex') : plain;
+  if (packed === plain && plain[0] !== 0x78 && plain[0] !== 0x1f) throw new KeyMismatch('ключ не подошёл (внутри не карта)');
+  for (const inflate of [inflateSync, unzipSync, inflateRawSync]) {
+    try { return inflate(packed); } catch { /* next */ }
+  }
+  throw new Error(`карта расшифровалась, но не распаковалась (начало: ${packed.subarray(0, 4).toString('hex')})`);
 }
 
 // ── a minimal protobuf reader: enough for RobotMap ──
@@ -63,7 +74,9 @@ function readFields(buf: Buffer): Field[] {
     else if (wire === 1) { out.push({ no, wire, v: buf.subarray(i, i + 8) }); i += 8; }
     else if (wire === 2) { const n = Number(varint()); out.push({ no, wire, v: buf.subarray(i, i + n) }); i += n; }
     else if (wire === 5) { out.push({ no, wire, v: buf.subarray(i, i + 4) }); i += 4; }
+    else if (wire === 3 || wire === 4) continue; // old-style groups: their fields are read flat, harmless here
     else throw new Error(`карта: неизвестный тип поля ${wire}`);
+    if (i > buf.length) throw new Error('карта обрезана');
   }
   return out;
 }
@@ -76,8 +89,13 @@ class Msg {
   float(no: number): number { const x = this.all(no).at(-1); return x && Buffer.isBuffer(x.v) && x.wire === 5 ? x.v.readFloatLE(0) : 0; }
   str(no: number): string { const x = this.all(no).at(-1); return x && Buffer.isBuffer(x.v) ? x.v.toString('utf8') : ''; }
   bytes(no: number): Buffer | null { const x = this.all(no).at(-1); return x && Buffer.isBuffer(x.v) ? x.v : null; }
-  msg(no: number): Msg | null { const b = this.bytes(no); return b ? new Msg(b) : null; }
-  msgs(no: number): Msg[] { return this.all(no).filter((x) => Buffer.isBuffer(x.v)).map((x) => new Msg(x.v as Buffer)); }
+  // A part that does not read as a message is skipped: newer firmware adds fields we don't know.
+  msg(no: number): Msg | null { const b = this.bytes(no); return b ? safeMsg(b) : null; }
+  msgs(no: number): Msg[] { return this.all(no).filter((x) => Buffer.isBuffer(x.v)).map((x) => safeMsg(x.v as Buffer)).filter((m): m is Msg => !!m); }
+}
+
+function safeMsg(b: Buffer): Msg | null {
+  try { return new Msg(b); } catch { return null; }
 }
 
 // ── the picture ──
@@ -93,6 +111,8 @@ export interface MapPicture {
   path: [number, number][];
   walls: [number, number][][];   // virtual walls and no-go zones, as polylines
   mapName: string | null;
+  takenAt?: number;              // when this picture was read from the cloud
+  stale?: boolean;               // the newest upload could not be read: this is the last one that could
 }
 
 const ROOM_MIN = 10, CLEANED_MIN = 60, CLEANED_MAX = 109;
