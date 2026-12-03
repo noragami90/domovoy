@@ -73,6 +73,8 @@ export class XiaomiCloud {
     };
   }
 
+  get userId(): string | null { return this.session?.userId ?? null; }
+
   get signedIn(): boolean { return !!this.session && this.session.expires > this.now(); }
 
   logout(): void {

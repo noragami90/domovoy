@@ -123,3 +123,30 @@ test('cloud requests: RC4 and signatures match the reference client', () => {
   const k = Buffer.from(signed, 'base64');
   assert.equal(rc4(k, rc4(k, Buffer.from('привет'))).toString(), 'привет');
 });
+
+test('cloud map: the key combination is searched for and remembered', async () => {
+  const { VacuumMaps } = await import('../src/xiaomi/vacuum-map.ts');
+  const good = { wifiSn: 'GOODSERIAL12345678', ownerId: '777', deviceId: '1064381065', model: 'ijai.vacuum.v17', mac: 'AA:BB:CC:DD:EE:FF' };
+  const cipher = createCipheriv('aes-128-ecb', Buffer.from(ijaiKey(good), 'hex'), null);
+  const file = Buffer.from(Buffer.concat([cipher.update(deflateSync(testMap()).toString('hex'), 'utf8'), cipher.final()]).toString('base64'));
+  let infoCalls = 0;
+  const dev = {
+    id: 1064381065,
+    call: async (method: string, params: { siid: number; piid: number; did: string }[]) => {
+      if (method === 'miIO.info') { infoCalls++; return { mac: 'aa:bb:cc:dd:ee:ff' }; }
+      return params.map((p) => ({ ...p, code: 0, value: p.piid === 3 ? 'WRONGSERIAL1234567' : p.piid === 5 ? 'GOODSERIAL12345678' : '' }));
+    },
+  };
+  const cloud = {
+    signedIn: true, userId: '777',
+    findDevice: async () => ({ did: '1064381065', name: 'v', model: good.model, mac: '11:22:33:44:55:66', owner: '555', server: 'ru', localIp: null }),
+    mapFile: async () => file,
+  };
+  const logs: string[] = [];
+  const maps = new VacuumMaps(() => cloud as never, Date.now, (m) => logs.push(m));
+  const m = await maps.picture('xiaomi:vacuum', dev as never, good.model);
+  assert.equal(m.mapName, 'Квартира');
+  assert.match(logs[0]!, /серийный номер 1\/5, владелец аккаунта, MAC от пылесоса/);
+  await maps.picture('xiaomi:vacuum', dev as never, good.model, true);
+  assert.equal(infoCalls, 1, 'the working key is remembered, not searched again');
+});
