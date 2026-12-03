@@ -60,3 +60,25 @@ test('spec is downloaded once and then read from the cache', async () => {
   await assert.rejects(loadSpec('unknown.model.x', dir, fake), /нет спецификации/);
   await assert.rejects(loadSpec('../etc', dir, fake), /странное имя/);
 });
+
+test('panel controls: commands once each with Russian labels, settings, main readings', async () => {
+  const { profileControls, tvControls } = await import('../src/xiaomi/controls.ts');
+  const all = (p: typeof vacuum) => Object.fromEntries(p.props.map((x) => [x.attr, x.values ? x.values[0]!.name : x.format === 'bool' ? true : 1]));
+  const v = profileControls(vacuum, { ...all(vacuum), status: 'charging', fault: 'no-faults' } as never);
+  const values = v.commands.map((c) => c.value);
+  assert.equal(values[0], 'start', 'the everyday commands come first');
+  assert.ok(values.indexOf('dock') < 4);
+  assert.equal(v.commands.find((c) => c.value === 'dock')?.label, 'На базу');
+  assert.ok(!values.includes('start-charge'), 'the alias stands for its spec name');
+  assert.equal(new Set(values).size, values.length);
+  assert.ok(v.main.includes('status') && v.main.includes('battery'));
+  assert.ok(!v.main.includes('fault'), 'no fault — not worth a glance');
+
+  const hum = profileControls(humidifier, all(humidifier) as never);
+  const target = hum.settings.find((s) => s.key === 'target_humidity')!;
+  assert.deepEqual([target.kind, target.min, target.max, target.extra], ['range', 30, 80, false]);
+  assert.ok(!hum.settings.some((s) => s.key === 'power'), 'power is the switch, not a setting');
+  assert.ok(hum.main.includes('humidity') && hum.main.includes('target_humidity'));
+
+  assert.ok(tvControls().commands.some((c) => c.value === 'volumeup' && c.label === 'Громче'));
+});

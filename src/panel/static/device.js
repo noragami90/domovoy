@@ -75,7 +75,7 @@ export function createDevicePage(root, { onError, toast, simulator }) {
   }
 
   const control = async (attr, value) => {
-    try { await api(`/api/devices/${encodeURIComponent(id)}/set`, { attr, value }); await load(); } catch (e) { onError(e); }
+    try { await api(`/api/devices/${encodeURIComponent(id)}/set`, { attr, value }); if (attr === 'command') toast?.('Команда отправлена', 'notice'); await load(); } catch (e) { onError(e); }
   };
 
   function chartBlock(d) {
@@ -95,6 +95,53 @@ export function createDevicePage(root, { onError, toast, simulator }) {
       box);
   }
 
+  // Xiaomi: commands as buttons, settings as a list / −+ / on-off; rarely used ones fold under "Ещё настройки".
+  function xiaomiControls(d) {
+    const c = d.controls;
+    if (!c || !d.online) return null;
+    const value = (k) => d.attrs.find((a) => a.key === k);
+    const setting = (s) => {
+      const cur = value(s.key);
+      const label = h('span', { class: 'ctl-label' }, attrLabel(s.key));
+      if (s.kind === 'bool') {
+        const on = cur?.value === true || cur?.value === 'on';
+        return h('span', { class: 'ctl' }, label,
+          h('button', { class: `btn${on ? ' on' : ''}`, onclick: () => void control(s.key, 'on') }, 'Вкл'),
+          h('button', { class: `btn${on ? '' : ' on'}`, onclick: () => void control(s.key, 'off') }, 'Выкл'));
+      }
+      if (s.kind === 'list') {
+        return h('span', { class: 'ctl' }, label, h('select', { 'aria-label': attrLabel(s.key), onchange: (e) => void control(s.key, e.target.value) },
+          s.values.map((v, i) => h('option', { value: v, selected: cur?.value === v }, s.labels?.[i] ?? v))));
+      }
+      const n = typeof cur?.value === 'number' ? cur.value : s.min;
+      const clamp = (x) => Math.min(s.max ?? x, Math.max(s.min ?? x, x));
+      const step = Math.max(s.step ?? 1, (s.max - s.min) > 50 ? 5 : 1);
+      return h('span', { class: 'ctl' }, label,
+        h('button', { class: 'btn step', 'aria-label': `${attrLabel(s.key)}: меньше`, onclick: () => void control(s.key, clamp(n - step)) }, '−'),
+        h('span', { class: 'value' }, cur?.text ?? String(n)),
+        h('button', { class: 'btn step', 'aria-label': `${attrLabel(s.key)}: больше`, onclick: () => void control(s.key, clamp(n + step)) }, '+'));
+    };
+    const main = c.settings.filter((s) => !s.extra);
+    const extra = c.settings.filter((s) => s.extra);
+    return [
+      c.commands.length ? h('div', { class: 'controls' }, h('span', { class: 'ctl-kind' }, 'Команды'),
+        h('span', { class: 'ctl ctl-wrap' }, c.commands.map((x) => h('button', { class: 'btn', onclick: () => void control('command', x.value) }, x.label)))) : null,
+      main.length ? h('div', { class: 'controls' }, h('span', { class: 'ctl-kind' }, 'Настройки'), main.map(setting)) : null,
+      extra.length ? h('details', { class: 'dp-more' }, h('summary', {}, `Ещё настройки (${extra.length})`), h('div', { class: 'controls' }, extra.map(setting))) : null,
+    ];
+  }
+
+  // The readings: the main ones as chips, the rest folded (a vacuum reports dozens of technical values).
+  function readings(d) {
+    const chip = (a) => h('span', { class: 'chip' }, `${attrLabel(a.key)} `, h('b', {}, a.text));
+    const main = d.controls?.main.length ? d.controls.main : null;
+    if (!main) return h('div', { class: 'attrs' }, d.attrs.map(chip));
+    const first = main.map((k) => d.attrs.find((a) => a.key === k)).filter(Boolean);
+    const rest = d.attrs.filter((a) => !main.includes(a.key));
+    return [h('div', { class: 'attrs' }, first.map(chip)),
+      rest.length ? h('details', { class: 'dp-more' }, h('summary', {}, `Все параметры (${rest.length})`), h('div', { class: 'attrs' }, rest.map(chip))) : null];
+  }
+
   function render(d) {
     const switches = d.attrs.filter((a) => a.control === 'switch');
     fill(root,
@@ -105,11 +152,12 @@ export function createDevicePage(root, { onError, toast, simulator }) {
         h('span', { class: 'muted' }, [d.room, d.model, d.category].filter(Boolean).join(' · '))),
       h('div', { class: 'dp-grid' },
         h('section', { class: 'card dp-card' }, h('h3', { class: 'nt-h' }, 'Сейчас'),
-          h('div', { class: 'attrs' }, d.attrs.map((a) => h('span', { class: 'chip' }, `${attrLabel(a.key)} `, h('b', {}, a.text)))),
+          readings(d),
           switches.length ? h('div', { class: 'controls' }, h('span', { class: 'ctl-kind' }, 'Управление'), switches.map((a) =>
             h('span', { class: 'ctl' }, h('span', { class: 'ctl-label' }, attrLabel(a.key)),
               h('button', { class: `btn${a.value === 'on' ? ' on' : ''}`, onclick: () => void control(a.key, 'on') }, 'Вкл'),
-              h('button', { class: `btn${a.value === 'off' ? ' on' : ''}`, onclick: () => void control(a.key, 'off') }, 'Выкл')))) : null),
+              h('button', { class: `btn${a.value === 'off' ? ' on' : ''}`, onclick: () => void control(a.key, 'off') }, 'Выкл')))) : null,
+          xiaomiControls(d)),
         simulator?.() ? simCard(d, run) : null,
         h('section', { class: 'card dp-card' }, h('h3', { class: 'nt-h' }, 'Здоровье'), h('ul', { class: 'dp-list' }, healthLines(d))),
         nameCard(d),
@@ -131,7 +179,7 @@ export function createDevicePage(root, { onError, toast, simulator }) {
   return {
     show(deviceId) { if (deviceId !== id) chart = null; id = deviceId; return load(); },
     refresh: () => {
-      const typing = ['INPUT', 'SELECT'].includes(document.activeElement?.tagName) && root.contains(document.activeElement);
+      const typing = (['INPUT', 'SELECT'].includes(document.activeElement?.tagName) && root.contains(document.activeElement)) || root.querySelector('details[open]');
       return typing ? undefined : load(); // keep a name that is being typed
     },
   };

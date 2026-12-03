@@ -155,7 +155,9 @@ function renderHome() {
   const chips = [
     ...m.leaks.map((d) => chip('alert', 'drop', 'Протечка: ', deviceLink(d))),
     ...m.open.map((o) => chip('warn', 'door', deviceLink(o.device), ` открыта${o.since ? ` ${ago(o.since)}` : ''}`)),
-    ...offline.map((d) => chip('warn', 'signal', deviceLink(d), ': нет связи')),
+    // Two at most by name; more become one chip — a row of six "нет связи" hid everything else.
+    ...(offline.length > 2 ? [h('span', { class: 'st warn', title: offline.join(', ') }, icon('signal'), h('span', {}, `Нет связи: ${offline.length} — `, deviceLink(offline[0]), ` и ещё ${offline.length - 1}`))]
+      : offline.map((d) => chip('warn', 'signal', deviceLink(d), ': нет связи'))),
     ...m.silent.map((s) => chip('warn', 'signal', deviceLink(s.device), ` молчит: ${s.text}`)),
     ...m.lowBattery.map((b) => chip('warn', 'battery', deviceLink(b.device), `: батарейка ${b.text}`)),
     m.leaks.length ? null : chip('ok', 'drop', 'Сухо'),

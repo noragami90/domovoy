@@ -8,7 +8,20 @@ import type { Engine, JournalData } from '../engine/engine.ts';
 import type { Rule } from '../rules/schema.ts';
 import type { JournalEntry, Store } from '../store/db.ts';
 
-const ATTR_LABEL: Record<string, string> = { humidity: 'влажность', temperature: 'температура', power_w: 'мощность', battery: 'батарея' };
+const ATTR_LABEL: Record<string, string> = {
+  humidity: 'влажность', temperature: 'температура', power_w: 'мощность', battery: 'батарея',
+  status: 'состояние', target_humidity: 'цель влажности', fault: 'ошибка', mode: 'режим', command: 'команда',
+};
+// Value names from Xiaomi specs (vacuum status, humidifier faults…) in plain Russian; others stay as they are.
+const VALUE_RU: Record<string, string> = {
+  charging: 'заряжается', 'charging-completed': 'заряжен', 'go-charging': 'едет на базу', sweeping: 'убирает', 'sweeping-and-mopping': 'убирает и моет',
+  mopping: 'моет', cleaning: 'убирает', paused: 'на паузе', idle: 'ждёт', busy: 'работает', sleep: 'спит', error: 'ошибка',
+  'no-faults': 'нет', 'insufficient-water': 'нет воды', 'water-separation': 'снят бак',
+  'sweep-and-mop': 'пылесос и мытьё', sweep: 'пылесос', mop: 'мытьё', 'constant-humidity': 'держать влажность',
+  silent: 'тихо', standard: 'обычно', strong: 'сильно', turbo: 'турбо', low: 'слабо', mid: 'средне', high: 'сильно', auto: 'авто',
+  level1: '1', level2: '2', level3: '3', level4: '4', none: 'вручную',
+  global: 'вся квартира', edge: 'по краям', area: 'зона', point: 'точка', remote: 'с пульта', explore: 'разведка', floor: 'пол',
+};
 
 // Feed line for a device state change: "Дверь лоджии: открыта", "Прихожая выключатель: канал 1 — включено".
 export function changeText(device: string, attr: string, v: Value): string {
@@ -35,7 +48,7 @@ export function formatValue(attr: string | undefined, v: Value | undefined): str
     if (attr === 'power_w') return `${num(v)} Вт`;
     return num(v);
   }
-  return String(v);
+  return VALUE_RU[v] ?? String(v);
 }
 
 function subject(it: ItemResult, engine: Engine): string {

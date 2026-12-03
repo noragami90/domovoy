@@ -7,6 +7,7 @@ import { conditionsOf, isDeviceCondition, type Action, type Condition } from '..
 import type { FeedEvent, Store } from '../store/db.ts';
 import { attrsOf, type PanelAttr } from './state.ts';
 
+import type { DeviceControls } from '../xiaomi/controls.ts';
 export interface DevicePage {
   id: string; name: string; cubeName: string; room: string | null; rooms: string[]; model: string; category: string; online: boolean;
   attrs: PanelAttr[];
@@ -14,6 +15,7 @@ export interface DevicePage {
   rules: { id: string; name: string; roles: string[] }[];
   scenes: { id: string; name: string }[];
   events: FeedEvent[];
+  controls: DeviceControls | null; // Xiaomi: commands and settings beyond on/off
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -36,7 +38,7 @@ export function deviceUsage(engine: Engine, d: Device): Pick<DevicePage, 'rules'
   return { rules, scenes };
 }
 
-export function devicePage(engine: Engine, store: Store, health: Health | undefined, id: string, rooms: string[] = []): DevicePage | null {
+export function devicePage(engine: Engine, store: Store, health: Health | undefined, id: string, rooms: string[] = [], controls?: (id: string) => DeviceControls | null): DevicePage | null {
   const d = engine.deviceList().find((x) => x.id === id);
   if (!d) return null;
   return {
@@ -45,5 +47,6 @@ export function devicePage(engine: Engine, store: Store, health: Health | undefi
     health: health?.info(d) ?? null,
     ...deviceUsage(engine, d),
     events: store.events({ ref: d.id, limit: 20 }),
+    controls: controls?.(d.id) ?? null,
   };
 }

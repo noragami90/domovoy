@@ -50,6 +50,7 @@ import { devicePage } from './device.ts';
 import type { Health } from '../notify/health.ts';
 import type { Notifications } from '../notify/notifications.ts';
 import { loadSettings, saveSettings } from '../notify/settings.ts';
+import type { DeviceControls } from '../xiaomi/controls.ts';
 import { COOKIE, PanelAuth, parseCookies } from './auth.ts';
 import { history, panelState } from './state.ts';
 
@@ -75,6 +76,7 @@ export interface PanelOptions {
   telegram?: () => boolean; // is there a bot to deliver notifications
   system?: SystemControl;
   rooms?: () => string[];
+  controls?: (id: string) => DeviceControls | null; // Xiaomi commands and settings
 }
 
 export interface Panel { url: string; changed(): void; setPassword(password: string): void; close(): Promise<void> }
@@ -312,7 +314,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
 
   function get(path: string, url: URL, res: ServerResponse): void {
     if (path === '/api/state') {
-      return json(res, 200, panelState(engine, store, o.link(), o.simulator(), { health: o.health, notifications: o.notifications, batteryBelow: loadSettings(store).battery.below, rooms: o.rooms?.() }));
+      return json(res, 200, panelState(engine, store, o.link(), o.simulator(), { health: o.health, notifications: o.notifications, batteryBelow: loadSettings(store).battery.below, rooms: o.rooms?.(), controls: o.controls }));
     }
     if (path === '/api/notifications') {
       const f = url.searchParams.get('filter');
@@ -321,7 +323,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
       return json(res, 200, { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null, settings: loadSettings(store), telegram: !!o.telegram?.() });
     }
     if (path.startsWith('/api/devices/')) {
-      const page = devicePage(engine, store, o.health, decodeURIComponent(path.slice('/api/devices/'.length)), o.rooms?.());
+      const page = devicePage(engine, store, o.health, decodeURIComponent(path.slice('/api/devices/'.length)), o.rooms?.(), o.controls);
       if (!page) throw new HttpError(404, 'нет такого устройства');
       return json(res, 200, page);
     }

@@ -26,12 +26,16 @@ export function deviceTile(d, { control, act }) {
   const on = sw.length === 1 && sw[0].value === 'on';
   const toggles = sw.length === 1 && d.online;
   const big = reading(d);
+  // A Xiaomi device names its main readings; anything else shows at most two values, never the whole list.
+  const shown = new Set(['power', 'temperature', 'humidity']);
+  const summary = (d.controls?.main.length ? d.controls.main.map((k) => d.attrs.find((a) => a.key === k)).filter(Boolean) : d.attrs)
+    .filter((a) => !shown.has(a.key) || !big).filter((a) => a.key !== 'power').slice(0, 2).map((a) => a.text).join(' · ');
   const state = !d.online ? 'не в сети'
     : alarm ? 'Протечка!'
       : multi ? (onCount ? `включено ${onCount} из ${sw.length}` : 'всё выключено')
         : sw.length ? (on ? 'включено' : 'выключено')
           : open ? open.text
-            : big ? '' : d.attrs.map((a) => a.text).join(' · ');
+            : summary;
   const foot = h('div', { class: 'ns-foot' }, h('div', { class: 'ns-name' }, d.name),
     state ? h('div', { class: `ns-state${d.online ? '' : ' bad'}` }, state) : null);
   const tone = `${on ? ' on' : ''}${multi && onCount ? ' some-on' : ''}${ajar ? ' ajar' : ''}${alarm ? ' alarm' : ''}${d.online ? '' : ' offline'}`;
@@ -56,6 +60,16 @@ export function deviceTile(d, { control, act }) {
     : h('a', { class: 'ns-hit', href: page(d), 'aria-label': `${d.name}${state ? `, ${state}` : ''}: подробнее` });
   const top = h('div', { class: 'ns-top' }, h('span', { class: 'ns-icon' }, icon(deviceIcon(d))),
     toggles ? go(d) : h('span', { class: 'ns-go', 'aria-hidden': 'true' }, icon('chevron')));
-  tile.append(...[hit, top, big, foot].filter(Boolean)); // append() would print a null as text
+  tile.append(...[hit, top, big, foot, quick(d, control, act)].filter(Boolean)); // append() would print a null as text
   return tile;
+}
+
+// Vacuum on the tile: one button — start while it rests, back to the dock while it works.
+const RESTING = /^(charging|charging-completed|idle|paused|sleep|заряжается|заряжен|ждёт|на паузе|спит)$/i;
+function quick(d, control, act) {
+  const cmds = d.controls?.commands ?? [];
+  if (!d.online || !cmds.some((c) => c.value === 'start')) return null;
+  const status = String(d.attrs.find((a) => a.key === 'status')?.value ?? '');
+  const cmd = RESTING.test(status) || !cmds.some((c) => c.value === 'dock') ? cmds.find((c) => c.value === 'start') : cmds.find((c) => c.value === 'dock');
+  return h('button', { class: 'ns-quick', onclick: act(() => control(d, 'command', cmd.value)) }, cmd.label);
 }

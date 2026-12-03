@@ -11,6 +11,7 @@ import { formatDuration } from '../duration.ts';
 import type { Store } from '../store/db.ts';
 import type { Health } from '../notify/health.ts';
 import type { Notifications } from '../notify/notifications.ts';
+import type { DeviceControls } from '../xiaomi/controls.ts';
 
 export type RuleStatus = 'active' | 'waiting' | 'idle' | 'unknown' | 'paused' | 'off';
 
@@ -44,12 +45,13 @@ export interface PanelState {
     id: string; name: string; cubeName: string; room: string | null; category: string; model: string; online: boolean;
     lastSeen: number | null;
     attrs: PanelAttr[];
+    controls: DeviceControls | null;
   }[];
   vars: (VarInfo & { text: string })[];
 }
 
 export interface PanelAttr { key: string; value: Value; text: string; control: 'switch' | null; numeric: boolean }
-export interface PanelExtras { health?: Health; notifications?: Notifications; batteryBelow?: number; rooms?: string[] }
+export interface PanelExtras { health?: Health; notifications?: Notifications; batteryBelow?: number; rooms?: string[]; controls?: (id: string) => DeviceControls | null }
 
 const HIDDEN_ATTRS = new Set(['rssi', 'lqi', 'contact', 'electric-power']);
 const isSwitch = (k: string) => k === 'power' || /^toggle\.\w+$/.test(k);
@@ -113,6 +115,7 @@ export function panelState(engine: Engine, store: Store, link: Link, simulator: 
       id: d.id, name: d.name, cubeName: d.cubeName, room: d.room, category: d.category, model: d.model, online: d.online,
       lastSeen: x.health?.lastSeen(d.id) ?? null,
       attrs: attrsOf(d),
+      controls: x.controls?.(d.id) ?? null,
     })),
     scenes: engine.scenes.map((x) => ({ id: x.id, name: x.name, description: x.description })),
     vars: engine.varList().map((v) => ({ ...v, text: engine.varText(v.name, v.value) ?? formatValue(undefined, v.value) })),

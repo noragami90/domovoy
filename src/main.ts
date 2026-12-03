@@ -108,7 +108,8 @@ async function main(): Promise<void> {
     xiaomiAbort?.abort();
     const next: XiaomiLink = new XiaomiLink({
       devices: config.xiaomi.devices, tokens: config.xiaomiTokens, log,
-      sink: { upsertDevice: (d) => (xiaomi === next ? engine.upsertDevice(d) : Promise.resolve()) },
+      // Every answer counts as a sign of life for the device's health, as CUBE events do.
+      sink: { upsertDevice: (d) => { if (xiaomi !== next) return Promise.resolve(); if (d.online) health.touch(d.id); return engine.upsertDevice(d); } },
       cacheDir: join(dirname(config.configPath), 'miot-specs'), pollMs: config.xiaomi.poll_seconds * 1000,
     });
     xiaomi = next;
@@ -185,7 +186,7 @@ async function main(): Promise<void> {
     panel = await startPanel({
       engine, store, port: config.panel.port, host: config.panel.host, timezone: config.timezone, log, password,
       presenceToken: config.presenceToken, library, notifications, health, telegram: () => !!bot,
-      link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms,
+      link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms, controls: (id) => xiaomi.controls(id),
       replay: (rule, hours) => replay({
         store, rule, devices: engine.deviceList(), from: Date.now() - hours * 3_600_000, to: Date.now(),
         scenes: engine.scenes, vars: config.vars, people: config.people, timezone: config.timezone, place: config.location,

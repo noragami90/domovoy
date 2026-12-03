@@ -5,6 +5,7 @@
 import type { Device, Value } from '../cube/normalize.ts';
 import { getProperties, MiioDevice, runAction, setProperty } from './miio.ts';
 import { buildProfile, loadSpec, planWrite, toAttrs, type Profile, type RawSpec } from './spec.ts';
+import { profileControls, tvControls, type DeviceControls } from './controls.ts';
 import { MiTv } from './tv.ts';
 
 export interface XiaomiDeviceConfig { name: string; host: string; model?: string; kind?: 'miio' | 'tv' }
@@ -70,6 +71,14 @@ export class XiaomiLink {
     return [...this.entries.values()].map((e) => ({
       id: e.id, name: e.cfg.name, host: e.cfg.host, model: e.model, online: e.online, hasToken: !!e.dev || !!e.tv, error: e.error, lastSeenAt: e.lastSeenAt,
     }));
+  }
+
+  // Commands, settings and the main readings for the panel; null until the spec is known.
+  controls(deviceId: string): DeviceControls | null {
+    const e = this.entries.get(deviceId);
+    if (!e) return null;
+    if (e.tv) return tvControls();
+    return e.profile ? profileControls(e.profile, e.attrs) : null;
   }
 
   // First round right away, then every pollMs until the signal aborts.

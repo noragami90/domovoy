@@ -4,6 +4,8 @@ const PATHS = {
   temp: 'M10 14.5V5a2 2 0 1 1 4 0v9.5a4 4 0 1 1-4 0zM12 11v6',
   door: 'M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17M4 21h16M14 12h.01',
   drop: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z',
+  vacuum: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7a5 5 0 0 0-5 5M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4z',
+  tv: 'M3 5h18v12H3zM8 21h8M12 17v4',
   motion: 'M13 4a1.5 1.5 0 1 0 0 .01M9 21l2-6 3 3v3M7 12l3-4 4 2 3 3M10 8l-1 5',
   plug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
   fan: 'M12 12c0-4 1-8 4-8 2 0 3 2 1.5 4S13 11 12 12zm0 0c4 0 8 1 8 4 0 2-2 3-4 1.5S13 13 12 12zm0 0c0 4-1 8-4 8-2 0-3-2-1.5-4S11 13 12 12zm0 0c-4 0-8-1-8-4 0-2 2-3 4-1.5S11 11 12 12z',
@@ -50,6 +52,9 @@ export function icon(name) {
 
 export function deviceIcon(d) {
   const keys = d.attrs.map((a) => a.key);
+  if (/vacuum/i.test(d.category ?? '')) return 'vacuum';
+  if (/humidifier|purifier/i.test(d.category ?? '')) return 'drop';
+  if (/television|^tv$/i.test(d.category ?? '')) return 'tv';
   if (keys.includes('leak')) return 'drop';
   if (keys.includes('open')) return 'door';
   if (keys.includes('motion') || keys.includes('detected')) return 'motion';
