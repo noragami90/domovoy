@@ -24,7 +24,7 @@ export interface Device {
   model: string;
   online: boolean;
   attrs: Attrs;
-  source?: 'xiaomi';      // not set: a CUBE device
+  source?: 'xiaomi' | 'weather'; // not set: a CUBE device; weather: the virtual "Погода" (read-only)
 }
 
 const isScalar = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);

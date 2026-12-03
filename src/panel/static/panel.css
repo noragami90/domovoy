@@ -295,6 +295,7 @@ select { font: inherit; font-size: 0.86rem; padding: 4px 8px; border: 1px solid 
 .sys-label { font-size: 0.88rem; font-weight: 600; color: var(--muted); }
 .sys-value { font-size: 0.92rem; }
 .sys-input { width: 100%; min-width: 0; font: inherit; font-size: 0.92rem; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); color: var(--ink); }
+.sys-coords { flex-wrap: nowrap; } .sys-coord { flex: 1 1 0; } /* широта и долгота — рядом */
 .sys-input:disabled { opacity: 0.65; }
 .sys-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .sys-list > li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 0.92rem; }

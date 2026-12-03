@@ -17,6 +17,7 @@
 //   POST /api/system/telegram/token  {"token": "123:AA…" | null}
 //   POST /api/system/ai              {"key"?: "sk-ant-…" | null, "workspace"?: "…" | null}
 //   POST /api/system/password        {"password": "…"}
+//   POST /api/system/place           {"lat": 41.7151, "lon": 44.8271} — for sunrise/sunset and the weather
 //   POST /api/system/xiaomi          {"id": "vacuum", "name": "Пылесос", "host": "192.168.1.50", "kind": "miio" | "tv", "token"?: "…" | null}
 //   POST /api/system/xiaomi/remove   {"id": "vacuum"}
 //   POST /api/system/xiaomi/cloud/qr     start the QR sign-in to the Xiaomi cloud (for the vacuum map)
@@ -93,6 +94,11 @@ export async function systemRoute(req: IncomingMessage, res: ServerResponse, pat
     }
     const opt = (v: unknown) => (v === undefined ? undefined : typeof v === 'string' ? v : null);
     if (path === '/api/system/telegram/token') { sys.settings.setTelegramToken(opt(body.token) ?? null); return json(res, 200, { ok: true }); }
+    if (path === '/api/system/place') {
+      if (typeof body.lat !== 'number' || typeof body.lon !== 'number') throw new HttpError(400, 'нужны lat и lon числами');
+      sys.settings.setPlace(body.lat, body.lon);
+      return json(res, 200, { ok: true });
+    }
     if (path === '/api/system/ai') { sys.settings.setAnthropic(opt(body.key), opt(body.workspace)); return json(res, 200, { ok: true }); }
     if (path === '/api/system/password') {
       if (typeof body.password !== 'string') throw new HttpError(400, 'нужен password');

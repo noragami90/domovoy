@@ -1,6 +1,6 @@
 # Скопируй в config.yaml и поправь. Секреты — в .env: CUBE_TOKEN, TELEGRAM_BOT_TOKEN.
 timezone: Asia/Tbilisi
-location: { lat: 41.7151, lon: 44.8271 }   # для заката и восхода
+location: { lat: 41.7151, lon: 44.8271 }   # для заката, восхода и погоды на улице (меняется в панели: Система → Место)
 
 cube:
   url: http://192.168.88.20   # адрес Raspberry Pi с CUBE (для симулятора: http://127.0.0.1:8765)

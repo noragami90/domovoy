@@ -10,6 +10,7 @@ import type { JournalEntry, Store } from '../store/db.ts';
 
 const ATTR_LABEL: Record<string, string> = {
   humidity: 'влажность', temperature: 'температура', power_w: 'мощность', battery: 'батарея',
+  condition: 'погода', daylight: 'светло', temperature_min: 'минимум за день', temperature_max: 'максимум за день',
   status: 'состояние', map: 'карта', rooms: 'комнаты', target_humidity: 'цель влажности', fault: 'ошибка', mode: 'режим', command: 'команда',
 };
 // Value names from Xiaomi specs (vacuum status, humidifier faults…) in plain Russian; others stay as they are.
@@ -20,6 +21,7 @@ const VALUE_RU: Record<string, string> = {
   'sweep-and-mop': 'пылесос и мытьё', sweep: 'пылесос', mop: 'мытьё', 'constant-humidity': 'держать влажность',
   silent: 'тихо', standard: 'обычно', strong: 'сильно', turbo: 'турбо', low: 'слабо', mid: 'средне', high: 'сильно', auto: 'авто',
   level1: '1', level2: '2', level3: '3', level4: '4', none: 'вручную',
+  clear: 'ясно', partly: 'переменная облачность', cloudy: 'облачно', fog: 'туман', drizzle: 'морось', rain: 'дождь', snow: 'снег', storm: 'гроза',
   global: 'вся квартира', edge: 'по краям', area: 'зона', point: 'точка', remote: 'с пульта', explore: 'разведка', floor: 'пол',
 };
 
@@ -29,7 +31,7 @@ export function changeText(device: string, attr: string, v: Value): string {
   if (attr === 'leak') return `${device}: ${v === true ? 'ПРОТЕЧКА' : 'сухо'}`;
   const channel = /^toggle\.(\w+)$/.exec(attr);
   if (channel) return `${device}: канал ${channel[1]} — ${formatValue(attr, v)}`;
-  if (attr === 'open' || attr === 'power') return `${device}: ${formatValue(attr, v)}`;
+  if (attr === 'open' || attr === 'power' || attr === 'condition') return `${device}: ${formatValue(attr, v)}`;
   return `${device}: ${ATTR_LABEL[attr] ?? attr} — ${formatValue(attr, v)}`;
 }
 const MARK: Record<ItemResult['status'], string> = { ok: '✓', waiting: '⏳', fail: '✗', unknown: '?' };
@@ -44,7 +46,7 @@ export function formatValue(attr: string | undefined, v: Value | undefined): str
   if (typeof v === 'boolean') return v ? 'да' : 'нет';
   if (typeof v === 'number') {
     if (attr === 'humidity' || attr === 'battery') return `${num(v)}%`;
-    if (attr === 'temperature') return `${num(v)} °C`;
+    if (attr === 'temperature' || attr === 'temperature_min' || attr === 'temperature_max') return `${num(v)} °C`;
     if (attr === 'power_w') return `${num(v)} Вт`;
     return num(v);
   }

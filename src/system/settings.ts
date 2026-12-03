@@ -1,5 +1,5 @@
 // Settings that used to live in container variables, now set from the panel ("Система"):
-// Telegram bot token, Claude key, Xiaomi devices and their tokens, the panel password. Secrets go to
+// Telegram bot token, Claude key, Xiaomi devices and their tokens, the panel password, the place (sun and weather). Secrets go to
 // .env next to config.yaml, the rest to config.yaml; every change applies at once (no restart).
 // A variable still set in the container's own environment wins at every start, so the panel shows it
 // as "from the container" and refuses to change it; "adopt" copies such values into the files, after
@@ -10,6 +10,7 @@ import type { CloudStatus, XiaomiCloud } from '../xiaomi/cloud.ts';
 import type { XiaomiStatus } from '../xiaomi/link.ts';
 import { editConfigFile, setList, setValue } from './config-file.ts';
 import { saveEnvValue } from './envfile.ts';
+import type { Weather } from '../weather/weather.ts';
 
 export interface SettingsDeps {
   config: Config;
@@ -22,11 +23,13 @@ export interface SettingsDeps {
     ai(key: string | null, workspace: string | null): void;
     xiaomi(): void;
     password(password: string): void;
+    place?(): void;                            // the place changed: fetch the weather for it
   };
   telegramBot: () => string | null;           // @username once the bot answered
   aiEnabled: () => boolean;
   xiaomiStatus: () => XiaomiStatus[];
   cloud?: () => XiaomiCloud;                  // the vacuum map's cloud sign-in
+  weather?: () => Weather | null;
   event: (text: string) => void;
 }
 
@@ -36,6 +39,7 @@ export interface SettingsOverview {
   telegram: { hasToken: boolean; fromContainer: boolean; bot: string | null };
   ai: { hasKey: boolean; fromContainer: boolean; enabled: boolean; model: string; workspace: string | null };
   password: { fromContainer: boolean };
+  place: { lat: number; lon: number; weather: Weather | null };
   xiaomi: {
     fromContainer: boolean;                   // XIAOMI_DEVICES is set: the list comes from the container
     devices: { id: string; name: string; host: string; kind: 'miio' | 'tv'; hasToken: boolean; tokenFromContainer: boolean; online: boolean; model: string | null; error: string | null }[];
@@ -66,6 +70,7 @@ export class Settings {
       telegram: { hasToken: !!config.telegramToken, fromContainer: this.container('TELEGRAM_BOT_TOKEN'), bot: this.d.telegramBot() },
       ai: { hasKey: !!config.anthropicKey, fromContainer: this.container('ANTHROPIC_API_KEY'), enabled: this.d.aiEnabled(), model: config.ai.model, workspace: config.anthropicWorkspace ?? null },
       password: { fromContainer: this.container('PANEL_PASSWORD') },
+      place: { lat: config.location.lat, lon: config.location.lon, weather: this.d.weather?.() ?? null },
       xiaomi: {
         fromContainer: this.container('XIAOMI_DEVICES'),
         devices: Object.entries(config.xiaomi.devices).map(([id, x]) => {
@@ -134,6 +139,18 @@ export class Settings {
     writeFileSync(this.d.passwordFile, `${clean}\n`, { mode: 0o600 });
     this.d.apply.password(clean);
     this.d.event('пароль панели изменён');
+  }
+
+  // ── place: sunrise and sunset for rules, the outdoor weather ──
+
+  setPlace(lat: number, lon: number): void {
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) throw new Error('широта — от −90 до 90, например 41.7151');
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) throw new Error('долгота — от −180 до 180, например 44.8271');
+    const place = { lat: Math.round(lat * 10_000) / 10_000, lon: Math.round(lon * 10_000) / 10_000 };
+    editConfigFile(this.d.config.configPath, setValue(['location'], place));
+    Object.assign(this.d.config.location, place); // the engine and the weather hold this same object
+    this.d.apply.place?.();
+    this.d.event(`место: ${place.lat}, ${place.lon}`);
   }
 
   // ── Xiaomi ──

@@ -26,6 +26,7 @@ import { decodeSession, encodeSession, XiaomiCloud } from './xiaomi/cloud.ts';
 import { VacuumMaps } from './xiaomi/vacuum-map.ts';
 import { stateForSet } from './cube/normalize.ts';
 import { LogBuffer } from './system/logbuf.ts';
+import { weatherDevice, WeatherService } from './weather/weather.ts';
 
 const logs = new LogBuffer();
 const log = (msg: string) => {
@@ -89,7 +90,9 @@ async function main(): Promise<void> {
     rules, store, clock: realClock, notifier, log, onChange: () => panel?.changed(),
     actuator: (id, state): Promise<void> => cubeLink.actuator(id, state),
     // Xiaomi devices go to their own link; everything else is a CUBE write as before.
-    writer: (d, attr, value): Promise<void> => (d.source === 'xiaomi' ? xiaomi.write(d.id, attr, value) : cubeLink.actuator(d.id, stateForSet(attr, value))),
+    writer: (d, attr, value): Promise<void> => (d.source === 'xiaomi' ? xiaomi.write(d.id, attr, value)
+      : d.source === 'weather' ? Promise.reject(new Error('погоду только читают'))
+        : cubeLink.actuator(d.id, stateForSet(attr, value))),
     vars: config.vars, protectedDevices: config.protected, deviceSettings: config.devices,
     scenes, people: config.people, timezone: config.timezone, place: config.location,
   });
@@ -120,6 +123,12 @@ async function main(): Promise<void> {
     if (next.size) void next.start(AbortSignal.any([abort.signal, xiaomiAbort.signal])).catch((e) => log(`Xiaomi: ${(e as Error).message}`));
   };
   startXiaomi();
+  // Outdoor weather for the home screen and for rules (the virtual device "Погода"); the place is read on every fetch.
+  const weather = new WeatherService({
+    place: () => config.location, log,
+    onUpdate: (w) => { void engine.upsertDevice(weatherDevice(w)); panel?.changed(); },
+  });
+  weather.start(abort.signal);
   const health = new Health({
     store, clock: realClock, devices: () => engine.deviceList(), log, settings: () => loadSettings(store),
     notify: (text, meta) => notifications.send(text, meta),
@@ -172,7 +181,9 @@ async function main(): Promise<void> {
       ai: () => { drafter = makeDrafter(); },
       xiaomi: startXiaomi,
       password: (pw) => panel?.setPassword(pw),
+      place: () => void weather.refresh(),
     },
+    weather: () => weather.current(),
     telegramBot: () => bot?.username() ?? null,
     aiEnabled: () => !!drafter,
     xiaomiStatus: () => xiaomi.status(),
@@ -195,7 +206,7 @@ async function main(): Promise<void> {
     panel = await startPanel({
       engine, store, port: config.panel.port, host: config.panel.host, timezone: config.timezone, log, password,
       presenceToken: config.presenceToken, library, notifications, health, telegram: () => !!bot,
-      link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms, controls: (id) => xiaomi.controls(id),
+      link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms, controls: (id) => xiaomi.controls(id), weather: () => weather.current(),
       vacuum: {
         map: (id, fresh) => { const d = xiaomi.device(id); if (!d) throw new Error('нет такого пылесоса'); return maps.picture(id, d.dev, d.model, fresh).then((p) => { xiaomi.mergeMapRooms(id, p.rooms); return p; }); },
         refreshRooms: async (id) => { const r = await xiaomi.refreshRooms(id); if (!r) throw new Error('этот пылесос не убирает по комнатам'); return r; },

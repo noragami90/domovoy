@@ -27,6 +27,7 @@ function setup(fileEnv: Record<string, string> = {}, container: Record<string, s
       ai: (k) => applied.push(`ai:${k ? 'on' : 'off'}`),
       xiaomi: () => applied.push('xiaomi'),
       password: () => applied.push('password'),
+      place: () => applied.push('place'),
     },
     telegramBot: () => null, aiEnabled: () => !!config.anthropicKey, xiaomiStatus: () => [], event: (t) => events.push(t),
   });
@@ -118,4 +119,17 @@ test('settings: the panel password is checked and saved', () => {
   s.settings.setPassword('long enough pw');
   assert.equal(readFileSync(join(s.dir, 'panel-password.txt'), 'utf8'), 'long enough pw\n');
   assert.deepEqual(s.applied, ['password']);
+});
+
+test('settings: the place goes to config.yaml, the same object everyone reads changes', () => {
+  const s = setup();
+  const held = s.config.location; // the engine and the weather hold this object
+  assert.throws(() => s.settings.setPlace(91, 0), /широта/);
+  assert.throws(() => s.settings.setPlace(0, Number.NaN), /долгота/);
+  s.settings.setPlace(55.755826, 37.6173);
+  assert.deepEqual(held, { lat: 55.7558, lon: 37.6173 });
+  assert.match(s.yaml(), /location:/);
+  assert.deepEqual(loadConfig(s.configPath, {}).location, { lat: 55.7558, lon: 37.6173 });
+  assert.deepEqual(s.applied, ['place']);
+  assert.deepEqual(s.settings.overview().place, { lat: 55.7558, lon: 37.6173, weather: null });
 });

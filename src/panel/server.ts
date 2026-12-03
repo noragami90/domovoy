@@ -54,6 +54,7 @@ import type { Notifications } from '../notify/notifications.ts';
 import { loadSettings, saveSettings } from '../notify/settings.ts';
 import type { DeviceControls } from '../xiaomi/controls.ts';
 import type { MapPicture } from '../xiaomi/ijai-map.ts';
+import type { Weather } from '../weather/weather.ts';
 import { COOKIE, PanelAuth, parseCookies } from './auth.ts';
 import { history, panelState } from './state.ts';
 
@@ -81,6 +82,7 @@ export interface PanelOptions {
   rooms?: () => string[];
   controls?: (id: string) => DeviceControls | null; // Xiaomi commands and settings
   vacuum?: { map(id: string, fresh: boolean): Promise<MapPicture>; refreshRooms(id: string): Promise<unknown> };
+  weather?: () => Weather | null;
 }
 
 export interface Panel { url: string; changed(): void; setPassword(password: string): void; close(): Promise<void> }
@@ -322,7 +324,7 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
 
   function get(path: string, url: URL, res: ServerResponse): void {
     if (path === '/api/state') {
-      return json(res, 200, panelState(engine, store, o.link(), o.simulator(), { health: o.health, notifications: o.notifications, batteryBelow: loadSettings(store).battery.below, rooms: o.rooms?.(), controls: o.controls }));
+      return json(res, 200, panelState(engine, store, o.link(), o.simulator(), { health: o.health, notifications: o.notifications, batteryBelow: loadSettings(store).battery.below, rooms: o.rooms?.(), controls: o.controls, weather: o.weather?.() }));
     }
     if (path === '/api/notifications') {
       const f = url.searchParams.get('filter');

@@ -11,7 +11,7 @@ export type DeviceSettings = Record<string, { contact_true_means?: 'closed' | 'o
 
 const norm = (s: string) => s.trim().toLowerCase();
 // Numbers (humidity, temperature, power) change all the time: they go to charts, not to the feed.
-const FEED_SKIP = new Set(['rssi', 'lqi', 'contact', 'battery', 'electric-power']);
+const FEED_SKIP = new Set(['rssi', 'lqi', 'contact', 'battery', 'electric-power', 'daylight']);
 
 export class DeviceRegistry {
   private readonly map = new Map<string, Device>();

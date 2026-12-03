@@ -169,9 +169,34 @@ function renderHome() {
   ];
   if (!$('home')) return; // the clock panel is on no screen
   $('home').replaceChildren(...chips.filter(Boolean)); // replaceChildren would print a null as text
-  $('hero-climate').replaceChildren(...m.climate.map((c, i) => h('span', { class: 'hc' }, i ? null : icon('temp'),
-    h('span', { class: 'hc-val' }, [short(c.temperature), c.humidity].filter(Boolean).join(' ')), h('span', { class: 'hc-where' }, c.device))));
+  $('hero-climate').replaceChildren(...[...m.climate.map((c, i) => h('span', { class: 'hc' }, i ? null : icon('temp'),
+    h('span', { class: 'hc-val' }, [short(c.temperature), c.humidity].filter(Boolean).join(' ')), h('span', { class: 'hc-where' }, c.device))),
+  outdoor(state.weather)].filter(Boolean));
+  renderSky();
 }
+
+// Outdoor weather next to the room sensors: «☁ 3° облачно · 1…5°». Nothing at all when it is not known.
+const deg = (t) => `${Math.round(t) === 0 ? 0 : Math.round(t)}`.replace('-', '−');
+const SKY_ICON = { clear: 'sun', partly: 'cloud-sun', cloudy: 'cloud', fog: 'fog', drizzle: 'rain', rain: 'rain', snow: 'snow', storm: 'storm' };
+function outdoor(w) {
+  if (!w) return null;
+  const ic = !w.day && (w.sky === 'clear' || w.sky === 'partly') ? 'moon' : SKY_ICON[w.sky];
+  const range = w.min !== null && w.max !== null ? `${deg(w.min)}…${deg(w.max)}°` : null;
+  return h('span', { class: 'hc hc-out', title: `На улице: ${w.text}${range ? `, сегодня ${range}` : ''}` }, icon(ic),
+    h('span', { class: 'hc-val' }, `${deg(w.temperature)}°`), h('span', { class: 'hc-where' }, w.text),
+    range ? h('span', { class: 'hc-where hc-range' }, `· ${range}`) : null);
+}
+
+// The picture behind the clock follows the weather (clouds, rain, snow, fog, a storm) and the sun (moon at night).
+function renderSky() {
+  const sky = state?.weather?.sky ?? 'clear';
+  for (const el of document.querySelectorAll('.hero-sky')) if (el.dataset.sky !== sky) el.dataset.sky = sky;
+}
+const skyLayers = () => [
+  h('div', { class: 'sky-stars' }), h('div', { class: 'sky-disc' }), h('div', { class: 'sky-fog' }, h('i'), h('i')),
+  h('div', { class: 'sky-clouds' }, h('i', { class: 'c1' }), h('i', { class: 'c2' }), h('i', { class: 'c3' })),
+  h('div', { class: 'sky-fall' }, h('i'), h('i')), h('div', { class: 'sky-flash' }),
+];
 
 // Urgent notifications waiting for «Принял»: their own block, rebuilt only when they change,
 // so the button is not replaced under the cursor by the once-a-second refresh.
@@ -319,7 +344,7 @@ function catalogue() {
 function makePanel(p) {
   if (p === 'clock') {
     return { cls: 'panel-clock', body: h('div', { class: 'hero' },
-      h('div', { class: 'hero-sun', 'aria-hidden': 'true' }),
+      h('div', { class: 'hero-sky', 'data-sky': state?.weather?.sky ?? 'clear', 'aria-hidden': 'true' }, ...skyLayers()),
       h('div', { id: 'hero-climate', class: 'hero-climate' }),
       h('div', { id: 'hero-time', class: 'hero-time' }),
       h('div', { id: 'hero-date', class: 'hero-date' }),
@@ -351,8 +376,9 @@ function tickClock() {
     const el = document.getElementById(id);
     if (el && el.textContent !== text) el.textContent = text;
   }
+  // The sun on the home screen turns into the moon: after sunset by the weather service, else by the clock.
   const hour = now.getHours();
-  document.body.classList.toggle('night', hour >= 21 || hour < 6); // the sun on the home screen turns into the moon
+  document.body.classList.toggle('night', state?.weather ? !state.weather.day : hour >= 21 || hour < 6);
 }
 tickClock();
 setInterval(tickClock, 5000);

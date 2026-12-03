@@ -12,6 +12,7 @@ import type { Store } from '../store/db.ts';
 import type { Health } from '../notify/health.ts';
 import type { Notifications } from '../notify/notifications.ts';
 import type { DeviceControls } from '../xiaomi/controls.ts';
+import type { Weather } from '../weather/weather.ts';
 
 export type RuleStatus = 'active' | 'waiting' | 'idle' | 'unknown' | 'paused' | 'off';
 
@@ -21,6 +22,7 @@ export interface PanelState {
   rooms: string[];   // in the order set in the panel; devices without a room come last
   screens: Screen[]; // home screens and their panels (see screens.ts); screensCustom — saved by the user
   screensCustom: boolean;
+  weather: Weather | null; // outdoor, from Open-Meteo; null — not known yet or too old
   home: {
     open: { device: string; since: number | null }[];
     leaks: string[];
@@ -51,7 +53,7 @@ export interface PanelState {
 }
 
 export interface PanelAttr { key: string; value: Value; text: string; control: 'switch' | null; numeric: boolean }
-export interface PanelExtras { health?: Health; notifications?: Notifications; batteryBelow?: number; rooms?: string[]; controls?: (id: string) => DeviceControls | null }
+export interface PanelExtras { health?: Health; notifications?: Notifications; batteryBelow?: number; rooms?: string[]; controls?: (id: string) => DeviceControls | null; weather?: Weather | null }
 
 const HIDDEN_ATTRS = new Set(['rssi', 'lqi', 'contact', 'electric-power']);
 const isSwitch = (k: string) => k === 'power' || /^toggle\.\w+$/.test(k);
@@ -101,7 +103,8 @@ export function panelState(engine: Engine, store: Store, link: Link, simulator: 
       nextTimeAt: Math.min(...snap.items.map((it) => it.nextChangeAt ?? Infinity)),
     };
   }).map((r) => ({ ...r, nextTimeAt: Number.isFinite(r.nextTimeAt) ? r.nextTimeAt : null }));
-  const devices = engine.deviceList().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  // The virtual "Погода" is for rules only: the home screen shows the weather on its own, not as a tile or a room sensor.
+  const devices = engine.deviceList().filter((d) => d.source !== 'weather').sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   const screens = loadScreens(store, x.rooms ?? []);
   return {
     link,
@@ -109,6 +112,7 @@ export function panelState(engine: Engine, store: Store, link: Link, simulator: 
     rooms: x.rooms ?? [],
     screens: screens.screens,
     screensCustom: screens.custom,
+    weather: x.weather ?? null,
     home: home(engine, devices, rules, x),
     rules,
     devices: devices.map((d) => ({

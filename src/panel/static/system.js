@@ -1,11 +1,11 @@
-// "Система" tab: CUBE address and token, Telegram bot and chats, the Claude key, Xiaomi devices, rooms and own names, protected devices and door
+// "Система" tab: CUBE address and token, Telegram bot and chats, the Claude key, the place (sun, weather), Xiaomi devices, rooms and own names, protected devices and door
 // sensors, backups, the engine log, and how to reach the panel from outside and from the phone's home screen.
 // One column of sections of the same width, like a settings screen; chips on top jump to a section.
 import { ago, api, clock, fill, h } from './dom.js';
 import { icon } from './icons.js';
 
 const size = (n) => (n > 1_048_576 ? `${(n / 1_048_576).toFixed(1).replace('.', ',')} МБ` : `${Math.max(1, Math.round(n / 1024))} КБ`);
-const SECTIONS = [['cube', 'CUBE'], ['telegram', 'Telegram'], ['ai', 'Claude'], ['xiaomi', 'Xiaomi'], ['rooms', 'Комнаты и имена'], ['devices', 'Устройства'], ['backups', 'Резервные копии'], ['access', 'Доступ'], ['log', 'Лог']];
+const SECTIONS = [['cube', 'CUBE'], ['telegram', 'Telegram'], ['ai', 'Claude'], ['place', 'Место'], ['xiaomi', 'Xiaomi'], ['rooms', 'Комнаты и имена'], ['devices', 'Устройства'], ['backups', 'Резервные копии'], ['access', 'Доступ'], ['log', 'Лог']];
 
 // A section: an icon in a circle, the title and, on the right, how it is doing.
 const section = (id, ic, title, status, ...body) => h('section', { class: 'card sys-card', id: `sys-${id}` },
@@ -109,6 +109,23 @@ export function createSystem(root, { onError, toast }) {
         h('button', { class: a.hasKey ? 'btn' : 'btn primary', onclick: run(async () => { if (key.value.trim()) await api('/api/system/ai', { key: key.value }); }, 'Ключ сохранён') }, 'Сохранить'),
         a.hasKey ? twoStep('ai:off', 'Убрать', 'Точно?', run(() => api('/api/system/ai', { key: null }), 'Черновики выключены')) : null)),
       field('Workspace', ws, h('button', { class: 'btn', onclick: run(() => api('/api/system/ai', { workspace: ws.value || null }), 'Сохранено') }, 'Сохранить')));
+  }
+
+  // Where the house is: sunrise and sunset in rules, the outdoor weather on the home screen (Open-Meteo).
+  function placeCard() {
+    const p = data.settings?.place;
+    if (!p) return null;
+    const w = p.weather;
+    const coord = (v, label) => h('input', { type: 'text', inputmode: 'decimal', class: 'sys-input sys-coord', value: String(v), 'aria-label': label });
+    const lat = coord(p.lat, 'Широта');
+    const lon = coord(p.lon, 'Долгота');
+    const read = (el) => Number(el.value.trim().replace(',', '.'));
+    return section('place', 'globe', 'Место и погода', w ? ['ok', `${Math.round(w.temperature)}°, ${w.text}`] : ['', 'погоды пока нет'],
+      hint('Координаты дома: по ним считаются закат и восход в правилах и берётся погода на улице (Open-Meteo, без ключа). Их видно в Яндекс/Google Картах — нажми на дом.'),
+      field('Координаты', h('span', { class: 'sys-actions sys-coords' }, lat, lon),
+        h('button', { class: 'btn', onclick: run(() => api('/api/system/place', { lat: read(lat), lon: read(lon) }), 'Место сохранено') }, 'Сохранить')),
+      w ? field('Погода', h('span', { class: 'sys-value' }, `${String(w.temperature).replace('.', ',')}°, ${w.text}${w.humidity !== null ? `, влажность ${w.humidity}%` : ''} · обновлено ${clock(w.updatedAt)}`)) : null,
+      hint('Для правил есть устройство «Погода»: temperature, humidity, condition (clear, partly, cloudy, fog, drizzle, rain, snow, storm), daylight, temperature_min, temperature_max.'));
   }
 
   let xiaomiEdit = null; // id being edited, '' for a new device
@@ -290,7 +307,7 @@ export function createSystem(root, { onError, toast }) {
       h('div', { class: 'sys-page' },
         h('h2', { class: 'ed-title sys-page-title' }, 'Система'),
         h('nav', { class: 'sys-nav', 'aria-label': 'Разделы системы' }, SECTIONS.map(([id, label]) => h('button', { class: 'chip-btn', onclick: () => jump(id) }, label))),
-        containerBanner(), cubeCard(), telegramCard(), aiCard(), xiaomiCard(), roomsCard(), devicesCard(), backupsCard(), accessCard(), logCard()));
+        containerBanner(), cubeCard(), telegramCard(), aiCard(), placeCard(), xiaomiCard(), roomsCard(), devicesCard(), backupsCard(), accessCard(), logCard()));
   }
 
   async function load() {

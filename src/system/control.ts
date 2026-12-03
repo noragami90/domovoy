@@ -61,7 +61,7 @@ export class SystemControl {
     const { config, engine } = this.d;
     const bot = this.d.bot();
     const guarded = new Set(config.protected.map(norm));
-    const devices = engine.deviceList().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    const devices = engine.deviceList().filter((x) => x.source !== 'weather').sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     const personOf = (chat: number) => Object.entries(config.people).find(([, p]) => p.telegram === chat)?.[0] ?? null;
     return {
       startedAt: this.d.startedAt,
