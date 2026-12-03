@@ -9,6 +9,8 @@ export interface RoomActions {
   roomList: Ref & { inPiid: number }; // get-map-room-list(map id) → [{name, id}]
   setMap: (Ref & { inPiid: number }) | null;
   sweep: Ref & { inPiid: number };    // start-room-sweep("10,11")
+  // set-room-clean("10,11", mode, start): what ijai vacuums actually obey — they accept start-room-sweep and do nothing
+  roomClean: (Ref & { ids: number; mode: number; oper: number }) | null;
 }
 interface Ref { siid: number; aiid: number }
 
@@ -21,7 +23,9 @@ const kind = (type: string) => type.split(':')[3] ?? type;
 // Finds the actions in a spec; null when the vacuum has no room cleaning.
 export function roomActions(spec: RawSpec): RoomActions | null {
   const found = new Map<string, { siid: number; aiid: number; in: number[]; service: string }>();
+  const props = new Map<string, string>(); // "siid/piid" → property name
   for (const s of spec.services) {
+    for (const p of s.properties ?? []) props.set(`${s.iid}/${p.iid}`, kind(p.type));
     for (const a of s.actions ?? []) {
       const name = kind(a.type);
       // the vacuum service's own start-room-sweep wins over a same-named one elsewhere
@@ -36,7 +40,16 @@ export function roomActions(spec: RawSpec): RoomActions | null {
   const roomList = one('get-map-room-list', 1);
   const sweep = one('start-room-sweep', 1);
   if (!mapList || !roomList || !sweep) return null;
-  return { mapList: { siid: mapList.siid, aiid: mapList.aiid }, roomList, setMap: one('set-cur-map', 1), sweep };
+  return { mapList: { siid: mapList.siid, aiid: mapList.aiid }, roomList, setMap: one('set-cur-map', 1), sweep, roomClean: roomCleanAction(found.get('set-room-clean'), props) };
+}
+
+function roomCleanAction(a: { siid: number; aiid: number; in: number[] } | undefined, props: Map<string, unknown>): RoomActions['roomClean'] {
+  if (!a || a.in.length !== 3) return null;
+  const name = (piid: number) => String(props.get(`${a.siid}/${piid}`) ?? '');
+  const ids = a.in.find((p) => /ids/.test(name(p)));
+  const mode = a.in.find((p) => /mode/.test(name(p)));
+  const oper = a.in.find((p) => /oper/.test(name(p)));
+  return ids && mode && oper ? { siid: a.siid, aiid: a.aiid, ids, mode, oper } : null;
 }
 
 type Call = (method: string, params: unknown) => Promise<unknown>;
@@ -96,6 +109,12 @@ export function resolveMap(value: unknown, maps: VacuumMap[]): VacuumMap {
 }
 
 export async function sweepRooms(call: Call, a: RoomActions, ids: number[]): Promise<void> {
+  const rc = a.roomClean;
+  if (rc) {
+    // room ids as a string (a number is ignored), mode 0 = whole room, oper 1 = start
+    outJson(await call('action', { did: 'sweep', siid: rc.siid, aiid: rc.aiid, in: [{ piid: rc.ids, value: ids.join(',') }, { piid: rc.mode, value: 0 }, { piid: rc.oper, value: 1 }] }));
+    return;
+  }
   outJson(await call('action', { did: 'sweep', siid: a.sweep.siid, aiid: a.sweep.aiid, in: [{ piid: a.sweep.inPiid, value: ids.join(',') }] }));
 }
 

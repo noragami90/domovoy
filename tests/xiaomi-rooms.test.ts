@@ -18,6 +18,7 @@ test('rooms: the ijai spec gives map list, room list, map switch and room sweep'
   assert.deepEqual(a.roomList, { siid: 10, aiid: 13, inPiid: 2 });
   assert.deepEqual(a.setMap, { siid: 10, aiid: 3, inPiid: 6 });
   assert.deepEqual(a.sweep, { siid: 2, aiid: 7, inPiid: 10 });
+  assert.deepEqual(a.roomClean, { siid: 7, aiid: 3, ids: 24, mode: 25, oper: 26 }, 'the action the vacuum really obeys');
   assert.equal(roomActions(spec('zhimi.humidifier.ca4')), null);
 });
 
@@ -48,10 +49,13 @@ test('rooms: read over miIO, names by Mi Home, rules by name or number', async (
   await sweepRooms(call, a, [10, 11]);
   await switchMap(call, a, 111);
   assert.deepEqual(calls, [
-    { did: 'sweep', siid: 2, aiid: 7, in: [{ piid: 10, value: '10,11' }] },
+    { did: 'sweep', siid: 7, aiid: 3, in: [{ piid: 24, value: '10,11' }, { piid: 25, value: 0 }, { piid: 26, value: 1 }] },
     { did: 'map', siid: 10, aiid: 3, in: [{ piid: 6, value: 111 }] },
   ]);
   await assert.rejects(sweepRooms(async () => ({ code: -4004 }), a, [10]), /код -4004/);
+  calls.length = 0;
+  await sweepRooms(call, { ...a, roomClean: null }, [10]);
+  assert.deepEqual(calls, [{ did: 'sweep', siid: 2, aiid: 7, in: [{ piid: 10, value: '10' }] }], 'vacuums without it: start-room-sweep');
 });
 
 // ── the cloud map ──
