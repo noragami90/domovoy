@@ -10,7 +10,7 @@ import type { JournalEntry, Store } from '../store/db.ts';
 
 const ATTR_LABEL: Record<string, string> = {
   humidity: 'влажность', temperature: 'температура', power_w: 'мощность', battery: 'батарея',
-  status: 'состояние', target_humidity: 'цель влажности', fault: 'ошибка', mode: 'режим', command: 'команда',
+  status: 'состояние', map: 'карта', rooms: 'комнаты', target_humidity: 'цель влажности', fault: 'ошибка', mode: 'режим', command: 'команда',
 };
 // Value names from Xiaomi specs (vacuum status, humidifier faults…) in plain Russian; others stay as they are.
 const VALUE_RU: Record<string, string> = {

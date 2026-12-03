@@ -42,7 +42,7 @@ export function ago(ts) {
 export const ATTR = {
   humidity: 'Влажность', temperature: 'Температура', open: 'Дверь', power: 'Питание', battery: 'Батарея',
   power_w: 'Мощность', leak: 'Протечка', motion: 'Движение', detected: 'Обнаружение', light_level: 'Освещённость',
-  status: 'Состояние', mode: 'Режим', fault: 'Ошибка', target_humidity: 'Цель влажности', fan_level: 'Скорость',
+  status: 'Состояние', map: 'Карта', rooms: 'Комнаты', mode: 'Режим', fault: 'Ошибка', target_humidity: 'Цель влажности', fan_level: 'Скорость',
   water_level: 'Вода', sweep_type: 'Тип уборки', charging: 'Зарядка', pm25: 'PM2.5', alarm: 'Звук', 'indicator_light.on': 'Подсветка',
 };
 export const attrLabel = (k) => ATTR[k] ?? (k.startsWith('toggle.') ? `Канал ${k.slice(7)}` : k);

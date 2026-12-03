@@ -3,6 +3,7 @@
 // stays available to rules, but the panel tucks it away under "all parameters".
 import type { Attrs } from '../cube/normalize.ts';
 import { formatValue } from '../explain/explain.ts';
+import type { VacuumMap, VacuumRoom } from './rooms.ts';
 import type { Profile } from './spec.ts';
 import { TV_KEYS } from './tv.ts';
 
@@ -10,9 +11,10 @@ export interface DeviceControls {
   main: string[];                                   // the readings worth a glance, in this order
   commands: { value: string; label: string }[];     // attr "command"
   settings: { key: string; kind: 'list' | 'range' | 'bool'; values?: string[]; labels?: string[]; min?: number; max?: number; step?: number; extra: boolean }[];
+  rooms?: { maps: VacuumMap[]; rooms: VacuumRoom[]; canSwitchMap: boolean }; // a vacuum that cleans by room
 }
 
-const MAIN = ['status', 'battery', 'humidity', 'temperature', 'target_humidity', 'mode', 'fan_level', 'fault', 'water_level', 'pm25'];
+const MAIN = ['status', 'battery', 'map', 'humidity', 'temperature', 'target_humidity', 'mode', 'fan_level', 'fault', 'water_level', 'pm25'];
 const QUIET_FAULTS = /^(no-?faults?|no-?error|none|normal)$/i;
 
 const COMMAND_LABELS: Record<string, string> = {

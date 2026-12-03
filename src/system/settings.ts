@@ -6,6 +6,7 @@
 // which the variables can be removed from the CUBE Docker menu.
 import { writeFileSync } from 'node:fs';
 import { parseXiaomiDevices, type Config } from '../config.ts';
+import type { CloudStatus, XiaomiCloud } from '../xiaomi/cloud.ts';
 import type { XiaomiStatus } from '../xiaomi/link.ts';
 import { editConfigFile, setList, setValue } from './config-file.ts';
 import { saveEnvValue } from './envfile.ts';
@@ -25,6 +26,7 @@ export interface SettingsDeps {
   telegramBot: () => string | null;           // @username once the bot answered
   aiEnabled: () => boolean;
   xiaomiStatus: () => XiaomiStatus[];
+  cloud?: () => XiaomiCloud;                  // the vacuum map's cloud sign-in
   event: (text: string) => void;
 }
 
@@ -37,6 +39,7 @@ export interface SettingsOverview {
   xiaomi: {
     fromContainer: boolean;                   // XIAOMI_DEVICES is set: the list comes from the container
     devices: { id: string; name: string; host: string; kind: 'miio' | 'tv'; hasToken: boolean; tokenFromContainer: boolean; online: boolean; model: string | null; error: string | null }[];
+    cloud: CloudStatus | null;                // null: no cloud in this build (tests)
   };
 }
 
@@ -72,8 +75,24 @@ export class Settings {
             tokenFromContainer: this.container(tokenVar(id)), online: s?.online ?? false, model: s?.model ?? null, error: s?.error ?? null,
           };
         }),
+        cloud: this.d.cloud?.().status() ?? null,
       },
     };
+  }
+
+  // ── Xiaomi cloud (vacuum map) ──
+
+  async cloudQr(): Promise<CloudStatus> {
+    const cloud = this.d.cloud?.();
+    if (!cloud) throw new Error('облако недоступно');
+    const s = await cloud.startQr();
+    this.d.event('Xiaomi-облако: ждём подтверждения QR-кода в Mi Home');
+    return s;
+  }
+
+  cloudLogout(): void {
+    this.d.cloud?.().logout();
+    this.d.event('Xiaomi-облако: выход');
   }
 
   // ── Telegram and Claude ──

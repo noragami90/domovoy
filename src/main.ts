@@ -19,9 +19,11 @@ import { Store } from './store/db.ts';
 import { TelegramBot } from './telegram/bot.ts';
 import { applyPendingRestore, AutoBackup, backupDir, makeBackup } from './system/backup.ts';
 import { SystemControl } from './system/control.ts';
-import { mergeEnv, parseEnvFile } from './system/envfile.ts';
+import { mergeEnv, parseEnvFile, saveEnvValue } from './system/envfile.ts';
 import { Settings } from './system/settings.ts';
 import { XiaomiLink } from './xiaomi/link.ts';
+import { decodeSession, encodeSession, XiaomiCloud } from './xiaomi/cloud.ts';
+import { VacuumMaps } from './xiaomi/vacuum-map.ts';
 import { stateForSet } from './cube/normalize.ts';
 import { LogBuffer } from './system/logbuf.ts';
 
@@ -157,6 +159,12 @@ async function main(): Promise<void> {
   };
   let drafter = makeDrafter();
   const passwordFile = join(dirname(resolve(configPath)), 'panel-password.txt');
+  // The Xiaomi cloud only draws the vacuum's map; signed in by QR from the panel, the session kept in .env.
+  const cloud = new XiaomiCloud({
+    session: decodeSession(env.XIAOMI_CLOUD), log,
+    save: (s) => { if (!fromContainer.has('XIAOMI_CLOUD')) saveEnvValue(envPath, 'XIAOMI_CLOUD', s ? encodeSession(s) : null); panel?.changed(); },
+  });
+  const maps = new VacuumMaps(() => cloud);
   const settings = new Settings({
     config, envPath, passwordFile, fromContainer, containerEnv: process.env,
     apply: {
@@ -168,6 +176,7 @@ async function main(): Promise<void> {
     telegramBot: () => bot?.username() ?? null,
     aiEnabled: () => !!drafter,
     xiaomiStatus: () => xiaomi.status(),
+    cloud: () => cloud,
     event: (text) => { store.addEvent(Date.now(), 'manual', 'system', `Панель: ${text}`); panel?.changed(); },
   });
 
@@ -187,6 +196,10 @@ async function main(): Promise<void> {
       engine, store, port: config.panel.port, host: config.panel.host, timezone: config.timezone, log, password,
       presenceToken: config.presenceToken, library, notifications, health, telegram: () => !!bot,
       link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms, controls: (id) => xiaomi.controls(id),
+      vacuum: {
+        map: (id, fresh) => { const d = xiaomi.device(id); if (!d) throw new Error('нет такого пылесоса'); return maps.picture(id, d.dev, d.model, fresh).then((p) => { xiaomi.mergeMapRooms(id, p.rooms); return p; }); },
+        refreshRooms: async (id) => { const r = await xiaomi.refreshRooms(id); if (!r) throw new Error('этот пылесос не убирает по комнатам'); return r; },
+      },
       replay: (rule, hours) => replay({
         store, rule, devices: engine.deviceList(), from: Date.now() - hours * 3_600_000, to: Date.now(),
         scenes: engine.scenes, vars: config.vars, people: config.people, timezone: config.timezone, place: config.location,

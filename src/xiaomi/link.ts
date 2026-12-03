@@ -7,6 +7,7 @@ import { getProperties, MiioDevice, runAction, setProperty } from './miio.ts';
 import { buildProfile, loadSpec, planWrite, toAttrs, type Profile, type RawSpec } from './spec.ts';
 import { profileControls, tvControls, type DeviceControls } from './controls.ts';
 import { MiTv } from './tv.ts';
+import { readRooms, resolveMap, resolveRooms, roomActions, sweepRooms, switchMap, type RoomActions, type RoomsState } from './rooms.ts';
 
 export interface XiaomiDeviceConfig { name: string; host: string; model?: string; kind?: 'miio' | 'tv' }
 
@@ -37,7 +38,11 @@ interface Entry {
   attrs: Record<string, Value>;
   error: string | null;
   lastSeenAt: number | null;
+  roomActs?: RoomActions | null;   // a vacuum that cleans by room
+  rooms?: RoomsState | null;       // its maps and the current map's rooms
 }
+
+const ROOMS_EVERY_MS = 10 * 60_000;
 
 export const xiaomiId = (id: string) => `xiaomi:${id}`;
 
@@ -78,7 +83,39 @@ export class XiaomiLink {
     const e = this.entries.get(deviceId);
     if (!e) return null;
     if (e.tv) return tvControls();
-    return e.profile ? profileControls(e.profile, e.attrs) : null;
+    if (!e.profile) return null;
+    const c = profileControls(e.profile, e.attrs);
+    if (e.roomActs && e.rooms) c.rooms = { maps: e.rooms.maps, rooms: e.rooms.rooms, canSwitchMap: !!e.roomActs.setMap };
+    return c;
+  }
+
+  // Maps and rooms of a vacuum (read again on demand: after renaming rooms in Mi Home).
+  async refreshRooms(deviceId: string): Promise<RoomsState | null> {
+    const e = this.entries.get(deviceId);
+    if (!e?.dev || !e.roomActs) return null;
+    e.rooms = await readRooms((m, p) => e.dev!.call(m, p), e.roomActs, this.now());
+    return e.rooms;
+  }
+
+  // Rooms seen on the cloud map: the vacuum's own list may lag behind (it reported one room for a
+  // map split into three). Names set in Mi Home win over generated ones.
+  mergeMapRooms(deviceId: string, rooms: { id: number; name: string }[]): void {
+    const st = this.entries.get(deviceId)?.rooms;
+    if (!st) return;
+    const generated = /^Комната\s*\d+$/;
+    for (const r of rooms) {
+      const name = r.name.trim();
+      const have = st.rooms.find((x) => x.id === r.id);
+      if (!have) st.rooms.push({ id: r.id, name });
+      else if (generated.test(have.name) && name && !generated.test(name)) have.name = name;
+    }
+    st.rooms.sort((a, b) => a.id - b.id);
+  }
+
+  // What the cloud map needs to know about a device: its address, model and miIO handle.
+  device(deviceId: string): { model: string | null; dev: MiioDevice | null; rooms: RoomsState | null } | null {
+    const e = this.entries.get(deviceId);
+    return e ? { model: e.model, dev: e.dev, rooms: e.rooms ?? null } : null;
   }
 
   // First round right away, then every pollMs until the signal aborts.
@@ -115,6 +152,12 @@ export class XiaomiLink {
         const props = e.profile!.props.filter((p) => p.readable).map((p) => ({ did: p.attr, siid: p.siid, piid: p.piid }));
         const values = await getProperties(e.dev, props);
         e.attrs = toAttrs(e.profile!, values);
+        if (e.roomActs && (!e.rooms || this.now() - e.rooms.at > ROOMS_EVERY_MS)) {
+          const dev = e.dev;
+          e.rooms = await readRooms((m, p) => dev.call(m, p), e.roomActs, this.now()).catch(() => e.rooms ?? null);
+        }
+        const cur = e.rooms?.maps.find((m) => m.current);
+        if (cur) e.attrs.map = cur.name;
         if (!e.online) this.o.log?.(`Xiaomi «${e.cfg.name}»: на связи (${e.model})`);
         e.online = true;
         e.error = null;
@@ -139,6 +182,7 @@ export class XiaomiLink {
     }
     const spec = await (this.o.spec ?? ((m) => loadSpec(m, this.o.cacheDir, this.o.fetchImpl)))(e.model);
     e.profile = buildProfile(e.model, spec);
+    e.roomActs = roomActions(spec);
   }
 
   private toDevice(e: Entry): Device {
@@ -156,10 +200,23 @@ export class XiaomiLink {
     if (e.tv) return this.writeTv(e, e.tv, attr, value);
     if (!e.dev) throw new Error(e.error ?? 'нет токена');
     if (!e.profile) throw new Error(`«${e.cfg.name}» ещё не на связи: ${e.error ?? 'жду ответа'}`);
+    if ((attr === 'rooms' || attr === 'map') && e.roomActs) return this.writeRooms(e, e.dev, e.roomActs, attr, value);
     const plan = planWrite(e.profile, attr, value);
     if (plan.kind === 'action') await runAction(e.dev, plan.action.name, plan.action.siid, plan.action.aiid);
     else await setProperty(e.dev, plan.prop.attr, plan.prop, plan.value);
     if (plan.kind === 'prop') e.attrs[attr] = value; // shown at once; the poll below confirms
+    await this.poll(e, false);
+  }
+
+  // rooms = "Кухня, Спальня" cleans those rooms; map = "Карта2" makes that map current.
+  private async writeRooms(e: Entry, dev: MiioDevice, acts: RoomActions, attr: 'rooms' | 'map', value: Value): Promise<void> {
+    const call = (m: string, p: unknown) => dev.call(m, p);
+    if (!e.rooms) e.rooms = await readRooms(call, acts, this.now());
+    if (attr === 'rooms') await sweepRooms(call, acts, resolveRooms(value, e.rooms.rooms));
+    else {
+      await switchMap(call, acts, resolveMap(value, e.rooms.maps).id);
+      e.rooms = await readRooms(call, acts, this.now());
+    }
     await this.poll(e, false);
   }
 

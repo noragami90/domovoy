@@ -142,7 +142,36 @@ export function createSystem(root, { onError, toast }) {
           x.fromContainer ? null : h('button', { class: 'btn', onclick: () => { xiaomiEdit = d.id; render(); } }, 'Изменить'),
           x.fromContainer ? null : twoStep(`xiaomi:${d.id}`, 'Убрать', 'Точно убрать?', run(() => api('/api/system/xiaomi/remove', { id: d.id }), 'Убрано')))))) : null,
       x.fromContainer ? hint('Список задан переменной контейнера XIAOMI_DEVICES — нажми «Перенести в настройки» вверху страницы.')
-        : xiaomiEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { xiaomiEdit = ''; render(); } }, 'Добавить устройство')));
+        : xiaomiEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { xiaomiEdit = ''; render(); } }, 'Добавить устройство')),
+      cloudBlock(x.cloud));
+  }
+
+  // The Xiaomi cloud: only for the vacuum's map picture. Sign-in by QR in Mi Home, no password here.
+  function cloudBlock(c) {
+    if (!c) return null;
+    const login = run(() => api('/api/system/xiaomi/cloud/qr', {}));
+    const until = c.expires ? new Date(c.expires).toLocaleDateString('ru-RU') : null;
+    return h('div', { class: 'sys-cloud' },
+      h('h4', { class: 'sys-sub' }, 'Облако Xiaomi — для карты пылесоса'),
+      c.state === 'on' ? [
+        h('div', { class: 'sys-item' },
+          h('span', { class: 'sys-grow' }, h('b', {}, 'Вход выполнен'), h('span', { class: 'muted' }, ` · аккаунт ${c.userId}${c.server ? ` · регион ${c.server}` : ''}${until ? ` · до ${until}` : ''}`)),
+          twoStep('cloud:out', 'Выйти', 'Точно выйти?', run(() => api('/api/system/xiaomi/cloud/logout', {}), 'Вышли из облака'))),
+        hint('Карта пылесоса появится на его странице. Управление по-прежнему идёт напрямую по сети, облако нужно только для картинки.'),
+      ] : c.state === 'waiting' ? [
+        h('div', { class: 'sys-qr' },
+          h('img', { src: c.qr, alt: 'QR-код для входа в Mi Home', width: '200', height: '200' }),
+          h('ol', { class: 'sys-steps' },
+            h('li', {}, 'Открой Mi Home на телефоне → «Профиль» → значок сканера (или камерой телефона).'),
+            h('li', {}, 'Наведи на QR-код и подтверди вход.'),
+            h('li', {}, 'Страница обновится сама. Код живёт 3 минуты.'),
+            c.loginUrl ? h('li', {}, 'Открываешь панель с телефона? ', h('a', { href: c.loginUrl, target: '_blank', rel: 'noopener' }, 'Ссылка для входа')) : null)),
+        h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: login }, 'Новый код')),
+      ] : [
+        c.error ? h('p', { class: 'ed-issue' }, c.error) : null,
+        hint('Пылесос выгружает карту квартиры в облако Xiaomi. Чтобы нарисовать её здесь, войди в свой аккаунт Mi Home по QR-коду — пароль Домовой не видит. Хранится только ключ сессии (около месяца), «Выйти» его стирает.'),
+        h('div', { class: 'sys-actions' }, h('button', { class: 'btn primary', onclick: login }, 'Войти по QR-коду')),
+      ]);
   }
 
   function roomsCard() {

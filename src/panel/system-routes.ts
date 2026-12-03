@@ -19,6 +19,8 @@
 //   POST /api/system/password        {"password": "…"}
 //   POST /api/system/xiaomi          {"id": "vacuum", "name": "Пылесос", "host": "192.168.1.50", "kind": "miio" | "tv", "token"?: "…" | null}
 //   POST /api/system/xiaomi/remove   {"id": "vacuum"}
+//   POST /api/system/xiaomi/cloud/qr     start the QR sign-in to the Xiaomi cloud (for the vacuum map)
+//   POST /api/system/xiaomi/cloud/logout forget the cloud session
 //   POST /api/system/adopt           copy the container's variables into the settings files
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SystemControl } from '../system/control.ts';
@@ -105,6 +107,11 @@ export async function systemRoute(req: IncomingMessage, res: ServerResponse, pat
     if (path === '/api/system/xiaomi/remove') {
       if (typeof body.id !== 'string') throw new HttpError(400, 'нужен id');
       sys.settings.removeXiaomi(body.id);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/xiaomi/cloud/qr') return json(res, 200, await sys.settings.cloudQr());
+    if (path === '/api/system/xiaomi/cloud/logout') {
+      sys.settings.cloudLogout();
       return json(res, 200, { ok: true });
     }
     if (path === '/api/system/adopt') return json(res, 200, { ok: true, moved: sys.settings.adopt() });

@@ -21,6 +21,8 @@
 //   GET  /api/notifications?filter=all|urgent|pending&before — journal + settings
 //   POST /api/notifications/:id/ack, /api/notifications/settings {...}, /api/notifications/test {"urgent": true}
 //   GET  /api/devices/:id           device page: values, health, rules and scenes using it, recent events
+//   GET  /api/devices/:id/map?fresh=1  a vacuum's map picture from the Xiaomi cloud
+//   POST /api/devices/:id/rooms/refresh  read a vacuum's maps and rooms again
 //   POST /api/screens               {"screens": [{"name": "Дом", "panels": ["clock", "room:Кухня"]}]} or {"reset": true}
 //   POST /api/sim/state, /api/sim/seed — only when CUBE is the simulator
 // POSTs must be JSON from this same page (Origin), so another site cannot press buttons.
@@ -51,6 +53,7 @@ import type { Health } from '../notify/health.ts';
 import type { Notifications } from '../notify/notifications.ts';
 import { loadSettings, saveSettings } from '../notify/settings.ts';
 import type { DeviceControls } from '../xiaomi/controls.ts';
+import type { MapPicture } from '../xiaomi/ijai-map.ts';
 import { COOKIE, PanelAuth, parseCookies } from './auth.ts';
 import { history, panelState } from './state.ts';
 
@@ -77,6 +80,7 @@ export interface PanelOptions {
   system?: SystemControl;
   rooms?: () => string[];
   controls?: (id: string) => DeviceControls | null; // Xiaomi commands and settings
+  vacuum?: { map(id: string, fresh: boolean): Promise<MapPicture>; refreshRooms(id: string): Promise<unknown> };
 }
 
 export interface Panel { url: string; changed(): void; setPassword(password: string): void; close(): Promise<void> }
@@ -232,6 +236,10 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
       return json(res, 200, { ok: results.every((r) => r.ok), results });
     }
     if ((m = /^\/api\/presence\/([^/]+)$/.exec(path))) return presence(decodeURIComponent(m[1]!), body, WHO, res);
+    if ((m = /^\/api\/devices\/([^/]+)\/rooms\/refresh$/.exec(path))) {
+      if (!o.vacuum) throw new HttpError(404, 'не найдено');
+      return json(res, 200, await o.vacuum.refreshRooms(decodeURIComponent(m[1]!)));
+    }
     if ((m = /^\/api\/devices\/([^/]+)\/set$/.exec(path))) {
       if (typeof body.attr !== 'string' || !isScalar(body.value)) throw new HttpError(400, 'нужны attr и value');
       await engine.control(decodeURIComponent(m[1]!), body.attr, body.value, WHO);
@@ -410,6 +418,11 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
         return;
       }
       if (o.system && path.startsWith('/api/system')) return await systemRoute(req, res, path, url, o.system);
+      const mapPath = /^\/api\/devices\/([^/]+)\/map$/.exec(path);
+      if (req.method === 'GET' && mapPath) {
+        if (!o.vacuum) throw new HttpError(404, 'не найдено');
+        return json(res, 200, await o.vacuum.map(decodeURIComponent(mapPath[1]!), url.searchParams.get('fresh') === '1'));
+      }
       if (req.method === 'GET') return get(path, url, res);
       if (req.method === 'POST') return await post(path, await readJson(req), res);
       throw new HttpError(405, 'метод не поддерживается');

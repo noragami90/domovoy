@@ -19,7 +19,8 @@ function healthLines(d) {
   lines.push(h('li', {}, hl.lastSeen ? `Последний раз присылал данные ${ago(hl.lastSeen)} назад (${clock(hl.lastSeen)})` : 'С запуска движка ещё ничего не присылал'));
   lines.push(h('li', { class: 'muted' }, hl.usualGapMs ? `Обычно присылает ${every(hl.usualGapMs)}`
     : hl.measured ? 'Обычный ритм ещё считается — нужно хотя бы полдня его сообщений'
-      : 'Присылает данные только при изменениях — за ним следит «не в сети» от CUBE'));
+      : d.id.startsWith('xiaomi:') ? 'Движок опрашивает его сам; если перестанет отвечать — станет «не в сети»'
+        : 'Присылает данные только при изменениях — за ним следит «не в сети» от CUBE'));
   if (hl.silentForMs) lines.push(h('li', { class: 'warn' }, `Молчит дольше обычного: нет данных ${ago(Date.now() - hl.silentForMs)}`));
   const battery = d.attrs.find((a) => a.key === 'battery');
   if (battery) lines.push(h('li', { class: hl.lowBattery ? 'warn' : '' }, `Батарейка: ${battery.text}${hl.lowBattery ? ' — пора заменить' : ''}`));
@@ -131,6 +132,153 @@ export function createDevicePage(root, { onError, toast, simulator }) {
     ];
   }
 
+  // A vacuum that cleans by room: the map from the cloud (tap a room to pick it), room buttons, map switch.
+  let picked = new Set();          // room ids chosen for the next cleaning
+  let vmap = null;                 // { id, at, data | error, loading }
+  function loadMap(d, fresh = false) {
+    if (vmap?.loading) return;
+    vmap = { ...(vmap?.id === d.id ? vmap : {}), id: d.id, loading: true };
+    api(`/api/devices/${encodeURIComponent(d.id)}/map${fresh ? '?fresh=1' : ''}`)
+      .then((data) => { vmap = { id: d.id, at: Date.now(), data }; }, (e) => { vmap = { id: d.id, at: Date.now(), error: e.message }; })
+      .finally(() => { if (current?.id === d.id) void load(); }); // the map may add rooms
+  }
+
+  function roomsCard(d) {
+    const r = d.controls?.rooms;
+    if (!r || !d.online) return null;
+    if (vmap?.id !== d.id || (!vmap.loading && Date.now() - vmap.at > 60_000)) loadMap(d);
+    const known = new Set(r.rooms.map((x) => x.id));
+    picked = new Set([...picked].filter((x) => known.has(x)));
+    const toggle = (id) => { if (picked.has(id)) picked.delete(id); else picked.add(id); render(d); };
+    const names = r.rooms.map((x) => x.name);
+    const unsplit = r.rooms.length <= 1;
+    const clean = async () => {
+      if (!picked.size) return;
+      const list = r.rooms.filter((x) => picked.has(x.id)).map((x) => x.name).join(', ');
+      try { await api(`/api/devices/${encodeURIComponent(id)}/set`, { attr: 'rooms', value: [...picked].join(',') }); toast?.(`Убираю: ${list}`, 'notice'); picked.clear(); await load(); } catch (e) { onError(e); }
+    };
+    const switchMap = async (value) => {
+      const m = r.maps.find((x) => String(x.id) === value);
+      if (!m || m.current) return;
+      if (!confirm(`Сделать текущей карту «${m.name}»? Пылесос будет убирать по ней.`)) { render(d); return; }
+      picked.clear();
+      vmap = null;
+      await control('map', m.name);
+    };
+    const refresh = async () => {
+      try { await api(`/api/devices/${encodeURIComponent(id)}/rooms/refresh`, {}); vmap = null; toast?.('Комнаты прочитаны заново', 'notice'); await load(); } catch (e) { onError(e); }
+    };
+    return h('section', { class: 'card dp-card dp-wide' }, h('h3', { class: 'nt-h' }, 'Уборка по комнатам'),
+      mapView(d, r),
+      h('div', { class: 'controls' },
+        r.maps.length > 1 ? h('span', { class: 'ctl' }, h('span', { class: 'ctl-label' }, 'Карта'),
+          h('select', { 'aria-label': 'Карта', disabled: !r.canSwitchMap, onchange: (e) => void switchMap(e.target.value) },
+            r.maps.map((m) => h('option', { value: String(m.id), selected: m.current }, m.name)))) : null,
+        h('span', { class: 'ctl ctl-wrap' }, r.rooms.map((x) => h('button', { class: `btn${picked.has(x.id) ? ' on' : ''}`, 'aria-pressed': String(picked.has(x.id)), onclick: () => toggle(x.id) }, x.name))),
+        h('span', { class: 'ctl' },
+          h('button', { class: 'btn primary', disabled: !picked.size, onclick: () => void clean() }, picked.size ? `Убрать выбранные (${picked.size})` : 'Выбери комнаты'),
+          h('button', { class: 'btn', onclick: () => void refresh() }, 'Обновить комнаты'))),
+      unsplit ? h('p', { class: 'muted sys-hint' }, 'Комнаты не размечены: в Mi Home открой пылесос → карта → «Редактировать» → раздели на комнаты и дай им имена, потом нажми «Обновить комнаты».') : null,
+      h('p', { class: 'muted sys-hint' }, `В правилах: «установить» ${d.cubeName} → rooms = "${names.slice(0, 2).join(', ') || 'Кухня'}"${r.maps.length > 1 ? `, сменить карту: map = "${r.maps[0].name}"` : ''}.`));
+  }
+
+  const ROOM_COLORS = ['#8ec5ff', '#ffc98e', '#a7e3a1', '#f4a6c6', '#c9b6ff', '#ffe28a', '#8fe0d6', '#ffb0a0', '#b8d47a', '#a9c1ff'];
+  function mapView(d, r) {
+    if (!vmap || vmap.id !== d.id || (vmap.loading && !vmap.data)) return h('div', { class: 'vmap vmap-empty' }, 'Загружаю карту…');
+    if (vmap.error) {
+      const needLogin = /войди|вход/.test(vmap.error);
+      return h('div', { class: 'vmap vmap-empty' }, h('span', {}, vmap.error),
+        needLogin ? h('a', { class: 'btn', href: '#system' }, 'Система → Xiaomi') : h('button', { class: 'btn', onclick: () => loadMap(d, true) }, 'Ещё раз'));
+    }
+    const m = vmap.data;
+    const cells = Uint8Array.from(atob(m.cells), (c) => c.charCodeAt(0));
+    // crop to what the vacuum has seen
+    let x0 = m.width, y0 = m.height, x1 = 0, y1 = 0;
+    for (let i = 0; i < cells.length; i++) {
+      if (!cells[i]) continue;
+      const x = i % m.width, y = (i / m.width) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < x0) return h('div', { class: 'vmap vmap-empty' }, 'Карта пустая — пылесос ещё не объехал квартиру.');
+    const pad = 4;
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(m.width - 1, x1 + pad); y1 = Math.min(m.height - 1, y1 + pad);
+    const w = x1 - x0 + 1, hgt = y1 - y0 + 1;
+    const k = Math.max(1, Math.min(6, Math.floor(720 / Math.max(w, hgt))));
+    const canvas = h('canvas', { width: String(w * k), height: String(hgt * k), class: 'vmap-canvas', role: 'img', 'aria-label': `Карта ${m.mapName ?? ''}: нажми на комнату, чтобы выбрать её` });
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(w, hgt);
+    const dark = true; // the panel is dark-only
+    const hex = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+    const order = [...new Set(m.rooms.map((x) => x.id))];
+    for (let y = 0; y < hgt; y++) {
+      for (let x = 0; x < w; x++) {
+        const v = cells[(y + y0) * m.width + x + x0];
+        let c = null;
+        if (v === 255) c = dark ? [200, 205, 215] : [70, 76, 88];
+        else if (v === 1 || v === 2) c = dark ? [70, 76, 90] : [222, 226, 232];
+        else if (v >= 10 && v <= 109) {
+          const room = v >= 60 ? v - 50 : v;
+          c = hex(ROOM_COLORS[Math.max(0, order.indexOf(room)) % ROOM_COLORS.length]);
+          if (picked.size && !picked.has(room)) c = c.map((q) => Math.round(q * 0.55 + (dark ? 40 : 230) * 0.45));
+        }
+        const o = (y * w + x) * 4;
+        if (c) { img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255; }
+      }
+    }
+    const tmp = document.createElement('canvas');
+    tmp.width = w; tmp.height = hgt;
+    tmp.getContext('2d').putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, w * k, hgt * k);
+    const P = (x, y) => [(x - x0) * k, (y - y0) * k];
+    if (m.path.length > 1) {
+      ctx.strokeStyle = dark ? 'rgba(255,255,255,.55)' : 'rgba(40,50,70,.45)';
+      ctx.lineWidth = Math.max(1, k / 2);
+      ctx.beginPath();
+      m.path.forEach(([x, y], i) => { const [px, py] = P(x, y); if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#e5484d'; ctx.lineWidth = Math.max(1.5, k / 1.5);
+    for (const line of m.walls) {
+      ctx.beginPath();
+      line.forEach(([x, y], i) => { const [px, py] = P(x, y); if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+      ctx.stroke();
+    }
+    const dot = (p, fill, size) => {
+      const [px, py] = P(p.x, p.y);
+      ctx.fillStyle = fill; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, size, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      return [px, py];
+    };
+    if (m.charger) dot(m.charger, '#30a46c', Math.max(5, k * 2.2));
+    if (m.robot) {
+      const [px, py] = dot(m.robot, '#3e63dd', Math.max(7, k * 3));
+      const a = (m.robot.a * Math.PI) / 180, len = Math.max(7, k * 3);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len); ctx.stroke();
+    }
+    const label = new Map(r.rooms.map((x) => [x.id, x.name]));
+    ctx.font = `600 ${Math.max(11, Math.min(15, k * 4))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const room of m.rooms) {
+      if (room.x === null) continue;
+      const [px, py] = P(room.x, room.y);
+      const text = label.get(room.id) ?? room.name;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.strokeText(text, px, py);
+      ctx.fillStyle = '#1c2024'; ctx.fillText(text, px, py);
+    }
+    canvas.addEventListener('click', (e) => {
+      const b = canvas.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - b.left) / b.width) * w) + x0, y = Math.floor(((e.clientY - b.top) / b.height) * hgt) + y0;
+      const v = cells[y * m.width + x];
+      const room = v >= 60 && v <= 109 ? v - 50 : v >= 10 && v <= 59 ? v : null;
+      if (room !== null && r.rooms.some((x) => x.id === room)) { if (picked.has(room)) picked.delete(room); else picked.add(room); render(d); }
+    });
+    return h('figure', { class: 'vmap' }, canvas,
+      h('figcaption', { class: 'muted' }, [m.mapName, vmap.at ? `карта от ${clock(vmap.at)}` : null].filter(Boolean).join(' · '),
+        h('button', { class: 'btn link', onclick: () => loadMap(d, true) }, 'обновить')));
+  }
+
   // The readings: the main ones as chips, the rest folded (a vacuum reports dozens of technical values).
   function readings(d) {
     const chip = (a) => h('span', { class: 'chip' }, `${attrLabel(a.key)} `, h('b', {}, a.text));
@@ -158,6 +306,7 @@ export function createDevicePage(root, { onError, toast, simulator }) {
               h('button', { class: `btn${a.value === 'on' ? ' on' : ''}`, onclick: () => void control(a.key, 'on') }, 'Вкл'),
               h('button', { class: `btn${a.value === 'off' ? ' on' : ''}`, onclick: () => void control(a.key, 'off') }, 'Выкл')))) : null,
           xiaomiControls(d)),
+        roomsCard(d),
         simulator?.() ? simCard(d, run) : null,
         h('section', { class: 'card dp-card' }, h('h3', { class: 'nt-h' }, 'Здоровье'), h('ul', { class: 'dp-list' }, healthLines(d))),
         nameCard(d),
