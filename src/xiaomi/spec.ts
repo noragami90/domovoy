@@ -143,6 +143,21 @@ function encode(p: SpecProp, v: Value): unknown {
   return p.format.startsWith('float') ? n : Math.round(n);
 }
 
+// Why a humidifier must not be switched on, from its last read values; null when nothing is wrong.
+// fault: named faults of newer models; water_level: 0 is an empty tank, and on models with a 0…128
+// scale (zhimi ca4) 127 means the tank is taken off.
+export function waterProblem(profile: Profile, attrs: Attrs): string | null {
+  const fault = attrs.fault;
+  if (fault === 'insufficient-water') return 'в баке нет воды';
+  if (fault === 'water-separation') return 'снят бак';
+  const level = attrs.water_level;
+  if (typeof level !== 'number') return null;
+  const max = profile.props.find((p) => p.attr === 'water_level')?.range?.[1];
+  if (max !== undefined && max > 100 && level === 127) return 'снят бак';
+  if (level <= 0) return 'в баке нет воды';
+  return null;
+}
+
 // Downloads the spec of a model (newest released version) once; later starts read the cache.
 export async function loadSpec(model: string, cacheDir: string, fetchImpl: typeof fetch = fetch): Promise<RawSpec> {
   if (!/^[a-z0-9_.-]+$/i.test(model)) throw new Error(`странное имя модели: ${model}`);

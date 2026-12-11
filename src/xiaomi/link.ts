@@ -4,7 +4,7 @@
 // A Xiaomi TV (kind: tv) is not miIO: it takes remote keys over HTTP (see tv.ts) and needs no token.
 import type { Device, Value } from '../cube/normalize.ts';
 import { getProperties, MiioDevice, runAction, setProperty } from './miio.ts';
-import { buildProfile, loadSpec, planWrite, toAttrs, type Profile, type RawSpec } from './spec.ts';
+import { buildProfile, loadSpec, planWrite, toAttrs, waterProblem, type Profile, type RawSpec } from './spec.ts';
 import { profileControls, tvControls, type DeviceControls } from './controls.ts';
 import { MiTv } from './tv.ts';
 import { readRooms, resolveMap, resolveRooms, roomActions, sweepRooms, switchMap, type RoomActions, type RoomsState } from './rooms.ts';
@@ -202,6 +202,12 @@ export class XiaomiLink {
     if (!e.profile) throw new Error(`«${e.cfg.name}» ещё не на связи: ${e.error ?? 'жду ответа'}`);
     if ((attr === 'rooms' || attr === 'map') && e.roomActs) return this.writeRooms(e, e.dev, e.roomActs, attr, value);
     const plan = planWrite(e.profile, attr, value);
+    if (attr === 'power' && plan.kind === 'prop' && plan.value === true && e.profile.category === 'humidifier') {
+      // Without water it only beeps. The values may be up to a poll old (the tank refilled since): read again first.
+      if (waterProblem(e.profile, e.attrs)) await this.poll(e, false);
+      const why = waterProblem(e.profile, e.attrs);
+      if (why) throw new Error(`«${e.cfg.name}» не включаю: ${why}`);
+    }
     if (plan.kind === 'action') await runAction(e.dev, plan.action.name, plan.action.siid, plan.action.aiid);
     else await setProperty(e.dev, plan.prop.attr, plan.prop, plan.value);
     if (plan.kind === 'prop') e.attrs[attr] = value; // shown at once; the poll below confirms

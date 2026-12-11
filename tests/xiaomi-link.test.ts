@@ -157,3 +157,36 @@ test('Xiaomi TV: power from "isalive", off by the power key, remote keys as comm
   assert.deepEqual(keys, ['volumeup', 'power']);
   await assert.rejects(engine.control('Телевизор', 'power', 'on', 'панель'), /включи пультом/);
 });
+
+test('the humidifier is not switched on with an empty tank; once refilled it is', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  dev.state.set('2.7', 0); // water_level: empty
+  const notes: string[] = [];
+  const rule = ruleYaml(`
+id: dry-air
+name: Сухой воздух
+when:
+  all:
+    - { device: Увлажнитель, attr: humidity, below: 40 }
+then:
+  - set: { device: Увлажнитель, attr: power, to: "on" }
+`);
+  const { engine, link } = setup(dev.port, [rule]);
+  (engine as unknown as { o: { notifier: (s: string) => Promise<void> } }).o.notifier = async (s) => { notes.push(s); };
+  await engine.start();
+  await link.pollAll();
+  await engine.idle();
+  assert.equal(dev.state.get('2.1'), false, 'stays off without water');
+  assert.match(notes.join('\n'), /нет воды/);
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+
+  dev.state.set('2.7', 127); // ca4: tank taken off
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /снят бак/);
+
+  dev.state.set('2.7', 80); // refilled since the last poll: read again, then switch on
+  await engine.control('Увлажнитель', 'power', 'on', 'панель');
+  assert.equal(dev.state.get('2.1'), true);
+  await engine.control('Увлажнитель', 'power', 'off', 'панель');
+  assert.equal(dev.state.get('2.1'), false, 'switching off is never blocked');
+});
