@@ -8,6 +8,7 @@ import { FakeClock } from '../src/engine/clock.ts';
 import { Engine } from '../src/engine/engine.ts';
 import { Store } from '../src/store/db.ts';
 import { MiioCodec, MiioDevice, parseHeader } from '../src/xiaomi/miio.ts';
+import { MiTv } from '../src/xiaomi/tv.ts';
 import { XiaomiLink } from '../src/xiaomi/link.ts';
 import type { RawSpec } from '../src/xiaomi/spec.ts';
 import { ruleYaml, scenarioDevices } from './helpers.ts';
@@ -155,7 +156,35 @@ test('Xiaomi TV: power from "isalive", off by the power key, remote keys as comm
   assert.equal(tv().online, true, 'a sleeping TV is still a known device');
   await engine.control('Телевизор', 'power', 'off', 'панель'); // already off: no key press
   assert.deepEqual(keys, ['volumeup', 'power']);
-  await assert.rejects(engine.control('Телевизор', 'power', 'on', 'панель'), /включи пультом/);
+  await assert.rejects(engine.control('Телевизор', 'power', 'on', 'панель'), /MAC .*неизвестен/);
+});
+
+test('Xiaomi TV: asleep with a MAC — woken by Wake-on-LAN, then read again', async () => {
+  let on = false;
+  const fakeFetch = (async (url: string) => {
+    if (!on) throw new Error('ECONNREFUSED');
+    return new Response(JSON.stringify({ status: 0, msg: 'success' }));
+  }) as typeof fetch;
+  const sent: { packet: Buffer; targets: string[] }[] = [];
+  const engine = new Engine({
+    rules: [], store: new Store(':memory:'), clock: new FakeClock(), notifier: async () => {}, actuator: async () => {},
+    writer: async (d, attr, value) => link.write(d.id, attr, value),
+  });
+  const link: XiaomiLink = new XiaomiLink({
+    devices: { tv: { name: 'Телевизор', host: '192.168.88.143', kind: 'tv', mac: 'AA-BB-CC-DD-EE-01' } }, tokens: {}, sink: engine, cacheDir: '/nonexistent',
+    wakeChecksMs: [20],
+    tv: (host, mac) => new MiTv(host, { fetchImpl: fakeFetch, mac, arp: () => null, wol: async (packet, targets) => { sent.push({ packet, targets }); on = true; } }),
+  });
+  await link.pollAll();
+  const tv = () => engine.deviceList().find((d) => d.id === 'xiaomi:tv')!;
+  assert.equal(tv().attrs.power, 'off');
+  await engine.control('Телевизор', 'power', 'on', 'панель');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.packet.length, 102);
+  assert.equal(sent[0]!.packet.subarray(6, 12).toString('hex'), 'aabbccddee01');
+  assert.deepEqual(sent[0]!.targets, ['255.255.255.255', '192.168.88.255', '192.168.88.143']);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(tv().attrs.power, 'on', 'read again after the wake-up');
 });
 
 test('the humidifier is not switched on with an empty tank; once refilled it is', async (t) => {

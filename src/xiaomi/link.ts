@@ -9,7 +9,7 @@ import { profileControls, tvControls, type DeviceControls } from './controls.ts'
 import { MiTv } from './tv.ts';
 import { readRooms, resolveMap, resolveRooms, roomActions, sweepRooms, switchMap, type RoomActions, type RoomsState } from './rooms.ts';
 
-export interface XiaomiDeviceConfig { name: string; host: string; model?: string; kind?: 'miio' | 'tv' }
+export interface XiaomiDeviceConfig { name: string; host: string; model?: string; kind?: 'miio' | 'tv'; mac?: string }
 
 export interface XiaomiStatus { id: string; name: string; host: string; model: string | null; online: boolean; hasToken: boolean; error: string | null; lastSeenAt: number | null }
 
@@ -24,7 +24,8 @@ export interface XiaomiLinkOptions {
   fetchImpl?: typeof fetch;
   connect?: (host: string, token: string) => MiioDevice; // tests: a device on localhost
   spec?: (model: string) => Promise<RawSpec>;            // tests: a spec from fixtures
-  tv?: (host: string) => MiTv;                           // tests: a TV on localhost
+  tv?: (host: string, mac?: string) => MiTv;             // tests: a TV on localhost
+  wakeChecksMs?: number[];                               // after Wake-on-LAN: re-read the TV at these delays
 }
 
 interface Entry {
@@ -60,7 +61,7 @@ export class XiaomiLink {
     this.now = o.now ?? Date.now;
     for (const [id, cfg] of Object.entries(o.devices)) {
       if (cfg.kind === 'tv') {
-        const tv = (o.tv ?? ((host) => new MiTv(host, { fetchImpl: o.fetchImpl })))(cfg.host);
+        const tv = (o.tv ?? ((host, mac) => new MiTv(host, { fetchImpl: o.fetchImpl, mac })))(cfg.host, cfg.mac);
         this.entries.set(xiaomiId(id), { id, cfg, dev: null, tv, profile: null, model: cfg.model ?? 'mitv', online: false, attrs: {}, error: null, lastSeenAt: null });
         continue;
       }
@@ -234,7 +235,17 @@ export class XiaomiLink {
       const on = await tv.alive();
       if ((want === 'on') === on) return;
       if (want === 'on') {
-        await tv.key('power').catch(() => { throw new Error('телевизор спит и по сети не включается — включи пультом'); });
+        const pressed = await tv.key('power').then(() => true, () => false);
+        if (!pressed) {
+          // Asleep with the network off: only Wake-on-LAN can reach it. It takes the TV several seconds,
+          // so the write does not wait (it may run in the engine's queue); the TV is read again a few times.
+          if (!(await tv.wake())) throw new Error('телевизор спит, а MAC для включения по сети неизвестен — впиши mac телевизора в настройках Xiaomi; пока включи пультом');
+          this.o.log?.(`Xiaomi «${e.cfg.name}»: отправил Wake-on-LAN на ${tv.mac}`);
+          for (const ms of this.o.wakeChecksMs ?? [3_000, 6_000, 10_000, 15_000, 20_000, 30_000]) {
+            setTimeout(() => { this.poll(e, false).catch(() => {}); }, ms).unref?.();
+          }
+          return;
+        }
       } else {
         await tv.key('power');
         e.attrs = { power: 'off' };

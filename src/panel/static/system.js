@@ -140,13 +140,15 @@ export function createSystem(root, { onError, toast }) {
       const host = h('input', { type: 'text', class: 'sys-input', value: d?.host ?? '', placeholder: '192.168.1.50', 'aria-label': 'IP-адрес' });
       const kind = h('select', { 'aria-label': 'Тип' }, h('option', { value: 'miio', selected: d?.kind !== 'tv' }, 'Mi Home (miIO)'), h('option', { value: 'tv', selected: d?.kind === 'tv' }, 'Телевизор Xiaomi'));
       const token = h('input', { type: 'password', class: 'sys-input', autocomplete: 'off', disabled: d?.tokenFromContainer, placeholder: d?.tokenFromContainer ? 'задан в контейнере' : d?.hasToken ? 'сохранён — оставь пустым' : '32 символа 0-9a-f', 'aria-label': 'Токен' });
+      const mac = h('input', { type: 'text', class: 'sys-input', value: d?.mac ?? '', placeholder: 'aa:bb:cc:dd:ee:ff', 'aria-label': 'MAC (телевизор)' });
       const save = run(async () => {
-        await api('/api/system/xiaomi', { id: id.value.trim(), name: name.value, host: host.value, kind: kind.value, ...(token.value.trim() ? { token: token.value } : {}) });
+        await api('/api/system/xiaomi', { id: id.value.trim(), name: name.value, host: host.value, kind: kind.value, ...(kind.value === 'tv' ? { mac: mac.value.trim() || null } : {}), ...(token.value.trim() ? { token: token.value } : {}) });
         xiaomiEdit = null;
       }, 'Сохранено, опрашиваю устройство');
       return h('div', { class: 'sys-xform' },
-        field('id', id), field('Имя', name), field('Адрес', host), field('Тип', kind), field('Токен', token),
+        field('id', id), field('Имя', name), field('Адрес', host), field('Тип', kind), field('Токен', token), field('MAC', mac),
         hint('Токен — для пылесоса, увлажнителя и других устройств Mi Home (телевизору не нужен). Его можно достать из аккаунта Mi Home: npm run xiaomi -- help.'),
+        hint('MAC — только телевизору: чтобы включать его по сети (Wake-on-LAN). На телевизоре включи «Включение по сети» или сетевой режим ожидания.'),
         h('div', { class: 'sys-actions' }, h('button', { class: 'btn primary', onclick: save }, 'Сохранить'),
           h('button', { class: 'btn', onclick: () => { xiaomiEdit = null; render(); } }, 'Отмена')));
     };

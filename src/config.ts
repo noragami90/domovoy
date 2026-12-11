@@ -56,6 +56,7 @@ const configSchema = z.object({
       host: z.string().trim().min(1),
       model: z.string().optional(), // known model skips asking the device (miIO.info)
       kind: z.enum(['miio', 'tv']).default('miio'), // tv: a Xiaomi TV, remote keys over HTTP, no token
+      mac: z.string().trim().toLowerCase().regex(/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/, 'MAC вида aa:bb:cc:dd:ee:ff').optional(), // tv: Wake-on-LAN
     }).strict()).default({}),
   }).strict().default({ poll_seconds: 30, devices: {} }),
   // Rooms in the order they are shown.
@@ -80,12 +81,13 @@ export function checkConfig(raw: unknown): string | null {
   return r.success ? null : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
 }
 
-export function parseXiaomiDevices(text: string): Record<string, { name: string; host: string; kind: 'miio' | 'tv' }> {
-  const out: Record<string, { name: string; host: string; kind: 'miio' | 'tv' }> = {};
+// A TV may carry its MAC for Wake-on-LAN after a space: tv=Телевизор@192.168.88.143:tv aa:bb:cc:dd:ee:ff
+export function parseXiaomiDevices(text: string): Record<string, { name: string; host: string; kind: 'miio' | 'tv'; mac?: string }> {
+  const out: Record<string, { name: string; host: string; kind: 'miio' | 'tv'; mac?: string }> = {};
   for (const part of text.split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
-    const m = /^([a-z0-9_]+)\s*=\s*(.+?)\s*@\s*([^\s:@]+)(?::(tv|miio))?$/.exec(part);
-    if (!m) throw new Error(`XIAOMI_DEVICES: не понял «${part}»; пример: vacuum=Пылесос@192.168.88.97;tv=Телевизор@192.168.88.143:tv`);
-    out[m[1]!] = { name: m[2]!, host: m[3]!, kind: (m[4] as 'tv' | 'miio' | undefined) ?? 'miio' };
+    const m = /^([a-z0-9_]+)\s*=\s*(.+?)\s*@\s*([^\s:@]+)(?::(tv|miio))?(?:\s+((?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}))?$/.exec(part);
+    if (!m) throw new Error(`XIAOMI_DEVICES: не понял «${part}»; пример: vacuum=Пылесос@192.168.88.97;tv=Телевизор@192.168.88.143:tv aa:bb:cc:dd:ee:ff`);
+    out[m[1]!] = { name: m[2]!, host: m[3]!, kind: (m[4] as 'tv' | 'miio' | undefined) ?? 'miio', ...(m[5] ? { mac: m[5].toLowerCase().replace(/-/g, ':') } : {}) };
   }
   return out;
 }

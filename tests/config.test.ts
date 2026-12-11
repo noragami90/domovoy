@@ -39,5 +39,8 @@ test('XIAOMI_DEVICES and XIAOMI_TOKEN_<ID> come from the environment', async () 
     vacuum: { name: 'Пылесос', host: '192.168.88.97', kind: 'miio' },
     tv: { name: 'Телевизор', host: '192.168.88.143', kind: 'tv' },
   });
+  assert.deepEqual(parseXiaomiDevices('tv=Телевизор@192.168.88.143:tv AA-BB-CC-DD-EE-01'), {
+    tv: { name: 'Телевизор', host: '192.168.88.143', kind: 'tv', mac: 'aa:bb:cc:dd:ee:01' },
+  });
   assert.throws(() => parseXiaomiDevices('Пылесос 192.168.88.97'), /не понял/);
 });

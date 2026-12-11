@@ -42,7 +42,7 @@ export interface SettingsOverview {
   place: { lat: number; lon: number; weather: Weather | null };
   xiaomi: {
     fromContainer: boolean;                   // XIAOMI_DEVICES is set: the list comes from the container
-    devices: { id: string; name: string; host: string; kind: 'miio' | 'tv'; hasToken: boolean; tokenFromContainer: boolean; online: boolean; model: string | null; error: string | null }[];
+    devices: { id: string; name: string; host: string; kind: 'miio' | 'tv'; mac: string | null; hasToken: boolean; tokenFromContainer: boolean; online: boolean; model: string | null; error: string | null }[];
     cloud: CloudStatus | null;                // null: no cloud in this build (tests)
   };
 }
@@ -76,7 +76,7 @@ export class Settings {
         devices: Object.entries(config.xiaomi.devices).map(([id, x]) => {
           const s = status.get(id);
           return {
-            id, name: x.name, host: x.host, kind: x.kind ?? 'miio', hasToken: x.kind === 'tv' || !!config.xiaomiTokens[id],
+            id, name: x.name, host: x.host, kind: x.kind ?? 'miio', mac: x.mac ?? null, hasToken: x.kind === 'tv' || !!config.xiaomiTokens[id],
             tokenFromContainer: this.container(tokenVar(id)), online: s?.online ?? false, model: s?.model ?? null, error: s?.error ?? null,
           };
         }),
@@ -156,7 +156,7 @@ export class Settings {
   // ── Xiaomi ──
 
   // Adds or edits a device; token undefined keeps the saved one, null removes it.
-  saveXiaomi(id: string, dev: { name: string; host: string; kind?: 'miio' | 'tv' }, token?: string | null): void {
+  saveXiaomi(id: string, dev: { name: string; host: string; kind?: 'miio' | 'tv'; mac?: string | null }, token?: string | null): void {
     const { config } = this.d;
     this.guard('XIAOMI_DEVICES', 'Список устройств Xiaomi');
     if (!/^[a-z0-9_]{1,30}$/.test(id)) throw new Error('id устройства: латиница в нижнем регистре, цифры, _ (например vacuum)');
@@ -172,9 +172,11 @@ export class Settings {
       saveEnvValue(this.d.envPath, tokenVar(id), clean);
       if (clean) config.xiaomiTokens[id] = clean; else delete config.xiaomiTokens[id];
     }
-    const entry = { name, host, ...(kind === 'tv' ? { kind } : {}) };
-    editConfigFile(config.configPath, setValue(['xiaomi', 'devices', id], entry));
     const before = config.xiaomi.devices[id];
+    const mac = kind === 'tv' ? (dev.mac === undefined ? before?.mac : dev.mac?.trim().toLowerCase().replace(/-/g, ':') || undefined) : undefined;
+    if (mac && !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)) throw new Error('MAC телевизора — вида aa:bb:cc:dd:ee:ff');
+    const entry = { name, host, ...(kind === 'tv' ? { kind } : {}), ...(mac ? { mac } : {}) };
+    editConfigFile(config.configPath, setValue(['xiaomi', 'devices', id], entry));
     config.xiaomi.devices[id] = { ...entry, kind, ...(before?.model && before.host === host ? { model: before.model } : {}) };
     this.d.apply.xiaomi();
     this.d.event(`Xiaomi: «${name}» (${host}) ${before ? 'изменено' : 'добавлено'}`);
@@ -205,7 +207,7 @@ export class Settings {
       if (key === 'CUBE_URL') edits.push(setValue(['cube', 'url'], value));
       else if (key === 'TELEGRAM_CHATS') edits.push(setList(['telegram', 'chats'], config.telegram.chats));
       else if (key === 'XIAOMI_DEVICES') {
-        for (const [id, dev] of Object.entries(parseXiaomiDevices(value))) edits.push(setValue(['xiaomi', 'devices', id], { name: dev.name, host: dev.host, ...(dev.kind === 'tv' ? { kind: 'tv' } : {}) }));
+        for (const [id, dev] of Object.entries(parseXiaomiDevices(value))) edits.push(setValue(['xiaomi', 'devices', id], { name: dev.name, host: dev.host, ...(dev.kind === 'tv' ? { kind: 'tv' } : {}), ...(dev.mac ? { mac: dev.mac } : {}) }));
       } else if (key === 'PANEL_PASSWORD') writeFileSync(this.d.passwordFile, `${value}\n`, { mode: 0o600 });
       else saveEnvValue(this.d.envPath, key, value);
       moved.push(key);
