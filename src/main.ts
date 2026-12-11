@@ -211,6 +211,7 @@ async function main(): Promise<void> {
         map: (id, fresh) => { const d = xiaomi.device(id); if (!d) throw new Error('нет такого пылесоса'); return maps.picture(id, d.dev, d.model, fresh).then((p) => { xiaomi.mergeMapRooms(id, p.rooms); return p; }); },
         refreshRooms: async (id) => { const r = await xiaomi.refreshRooms(id); if (!r) throw new Error('этот пылесос не убирает по комнатам'); return r; },
       },
+      refresh: (id) => xiaomi.refresh(id),
       replay: (rule, hours) => replay({
         store, rule, devices: engine.deviceList(), from: Date.now() - hours * 3_600_000, to: Date.now(),
         scenes: engine.scenes, vars: config.vars, people: config.people, timezone: config.timezone, place: config.location,

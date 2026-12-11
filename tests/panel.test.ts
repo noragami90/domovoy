@@ -221,6 +221,22 @@ test('scenes and presence: run from the panel; phones mark presence with a token
   } finally { await panel.close(); }
 });
 
+test('a Xiaomi device is read again on request, not at the next poll', async () => {
+  const { harness: make } = await import('./helpers.ts');
+  const h = await make([]);
+  const panel = await startPanel({
+    engine: h.engine, store: h.store, port: 0, host: '127.0.0.1', timezone: 'Asia/Tbilisi', password: PASSWORD,
+    link: () => ({ connected: true, since: 0 }), simulator: () => false, cubeUrl: 'http://127.0.0.1:1',
+    refresh: async (id) => (id === 'xiaomi:tv' ? { id, name: 'Телевизор', cubeName: 'Телевизор', room: null, category: 'television', model: 'mitv', online: true, attrs: { power: 'off' }, source: 'xiaomi' } : null),
+  });
+  const cookie = await loginCookie(panel.url);
+  const post = (path: string) => fetch(`${panel.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{}' });
+  try {
+    assert.deepEqual(await (await post('/api/devices/xiaomi%3Atv/refresh')).json(), { id: 'xiaomi:tv', online: true, attrs: { power: 'off' } });
+    assert.equal((await post('/api/devices/nope/refresh')).status, 404);
+  } finally { await panel.close(); }
+});
+
 test('editor API: list, check, save into the running engine, templates, delete', async () => {
   const { cpSync, mkdtempSync: tmp } = await import('node:fs');
   const { Library } = await import('../src/rules/library.ts');

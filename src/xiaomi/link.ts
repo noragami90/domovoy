@@ -90,6 +90,14 @@ export class XiaomiLink {
     return c;
   }
 
+  // Read one device right now, between regular polls (Аид asks before saying "the TV is already on").
+  async refresh(deviceId: string): Promise<Device | null> {
+    const e = this.entries.get(deviceId);
+    if (!e) return null;
+    await this.poll(e);
+    return this.toDevice(e);
+  }
+
   // Maps and rooms of a vacuum (read again on demand: after renaming rooms in Mi Home).
   async refreshRooms(deviceId: string): Promise<RoomsState | null> {
     const e = this.entries.get(deviceId);

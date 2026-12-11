@@ -23,6 +23,7 @@
 //   GET  /api/devices/:id           device page: values, health, rules and scenes using it, recent events
 //   GET  /api/devices/:id/map?fresh=1  a vacuum's map picture from the Xiaomi cloud
 //   POST /api/devices/:id/rooms/refresh  read a vacuum's maps and rooms again
+//   POST /api/devices/:id/refresh   read a Xiaomi device now → {"id", "online", "attrs": {"power": "on"}}
 //   POST /api/screens               {"screens": [{"name": "Дом", "panels": ["clock", "room:Кухня"]}]} or {"reset": true}
 //   POST /api/sim/state, /api/sim/seed — only when CUBE is the simulator
 // POSTs must be JSON from this same page (Origin), so another site cannot press buttons.
@@ -32,7 +33,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import type { Link } from '../app.ts';
 import { simPayload } from '../cube/sim-payload.ts';
-import type { Value } from '../cube/normalize.ts';
+import type { Device, Value } from '../cube/normalize.ts';
 import type { Engine } from '../engine/engine.ts';
 import { homeVar } from '../engine/vars.ts';
 import { explainRule, formatValue } from '../explain/explain.ts';
@@ -82,6 +83,7 @@ export interface PanelOptions {
   rooms?: () => string[];
   controls?: (id: string) => DeviceControls | null; // Xiaomi commands and settings
   vacuum?: { map(id: string, fresh: boolean): Promise<MapPicture>; refreshRooms(id: string): Promise<unknown> };
+  refresh?: (id: string) => Promise<Device | null>; // read a Xiaomi device now, not at the next poll
   weather?: () => Weather | null;
 }
 
@@ -241,6 +243,11 @@ export function startPanel(o: PanelOptions): Promise<Panel> {
     if ((m = /^\/api\/devices\/([^/]+)\/rooms\/refresh$/.exec(path))) {
       if (!o.vacuum) throw new HttpError(404, 'не найдено');
       return json(res, 200, await o.vacuum.refreshRooms(decodeURIComponent(m[1]!)));
+    }
+    if ((m = /^\/api\/devices\/([^/]+)\/refresh$/.exec(path))) {
+      const d = o.refresh ? await o.refresh(decodeURIComponent(m[1]!)) : null;
+      if (!d) throw new HttpError(404, 'устройство не перечитывается по запросу');
+      return json(res, 200, { id: d.id, online: d.online, attrs: d.attrs });
     }
     if ((m = /^\/api\/devices\/([^/]+)\/set$/.exec(path))) {
       if (typeof body.attr !== 'string' || !isScalar(body.value)) throw new HttpError(400, 'нужны attr и value');

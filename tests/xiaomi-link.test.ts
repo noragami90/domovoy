@@ -178,6 +178,12 @@ test('Xiaomi TV: asleep with a MAC — woken by Wake-on-LAN, then read again', a
   await link.pollAll();
   const tv = () => engine.deviceList().find((d) => d.id === 'xiaomi:tv')!;
   assert.equal(tv().attrs.power, 'off');
+  on = true;
+  assert.equal((await link.refresh('xiaomi:tv'))!.attrs.power, 'on', 'read now, not at the next poll');
+  assert.equal(tv().attrs.power, 'on');
+  on = false;
+  await link.refresh('xiaomi:tv');
+  assert.equal(await link.refresh('xiaomi:nope'), null);
   await engine.control('Телевизор', 'power', 'on', 'панель');
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.packet.length, 102);
