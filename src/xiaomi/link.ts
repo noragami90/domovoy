@@ -4,7 +4,7 @@
 // A Xiaomi TV (kind: tv) is not miIO: it takes remote keys over HTTP (see tv.ts) and needs no token.
 import type { Device, Value } from '../cube/normalize.ts';
 import { getProperties, MiioDevice, runAction, setProperty } from './miio.ts';
-import { buildProfile, loadSpec, planWrite, toAttrs, waterEventProblem, waterProblem, WATER_EVENTS, type Profile, type RawSpec } from './spec.ts';
+import { buildProfile, loadSpec, planWrite, toAttrs, DRY_EVENTS, REFILL_EVENTS, tankSigns, waterProblem, type Profile, type RawSpec } from './spec.ts';
 import { profileControls, tvControls, type DeviceControls } from './controls.ts';
 import { MiTv } from './tv.ts';
 import { readRooms, resolveMap, resolveRooms, roomActions, sweepRooms, switchMap, type RoomActions, type RoomsState } from './rooms.ts';
@@ -42,7 +42,9 @@ interface Entry {
   lastSeenAt: number | null;
   roomActs?: RoomActions | null;   // a vacuum that cleans by room
   rooms?: RoomsState | null;       // its maps and the current map's rooms
-  fullSeenAt?: number;             // a humidifier: last poll that saw the tank at least half full
+  dryAt?: number;                  // a humidifier: last time it said "no water"
+  refillAt?: number;               // … and last sign of a refill (tank handled, filled, or a long run)
+  runSince?: number;               // on without "no water" since then
 }
 
 const ROOMS_EVERY_MS = 10 * 60_000;
@@ -162,13 +164,13 @@ export class XiaomiLink {
         if (!e.profile) await this.identify(e);
         const props = e.profile!.props.filter((p) => p.readable).map((p) => ({ did: p.attr, siid: p.siid, piid: p.piid }));
         const values = await getProperties(e.dev, props);
+        const prev = e.online ? e.attrs : null;
         e.attrs = toAttrs(e.profile!, values);
         if (e.roomActs && (!e.rooms || this.now() - e.rooms.at > ROOMS_EVERY_MS)) {
           const dev = e.dev;
           e.rooms = await readRooms((m, p) => dev.call(m, p), e.roomActs, this.now()).catch(() => e.rooms ?? null);
         }
-        const half = e.profile!.props.find((p) => p.attr === 'water_level')?.range?.[1];
-        if (typeof e.attrs.water_level === 'number' && half !== undefined && e.attrs.water_level >= (half > 100 ? 125 : half) / 2) e.fullSeenAt = this.now();
+        if (e.profile!.category === 'humidifier') this.watchTank(e, prev);
         const cur = e.rooms?.maps.find((m) => m.current);
         if (cur) e.attrs.map = cur.name;
         if (!e.online) this.o.log?.(`Xiaomi «${e.cfg.name}»: на связи (${e.model})`);
@@ -218,7 +220,7 @@ export class XiaomiLink {
     if (attr === 'power' && plan.kind === 'prop' && plan.value === true && e.profile.category === 'humidifier') {
       // Without water it only beeps. The values may be up to a poll old (the tank refilled since): read again first.
       if (waterProblem(e.profile, e.attrs)) await this.poll(e, false);
-      const why = waterProblem(e.profile, e.attrs) ?? await this.cloudWaterProblem(e, e.profile);
+      const why = waterProblem(e.profile, e.attrs) ?? await this.dryProblem(e, e.profile);
       if (why) throw new Error(`«${e.cfg.name}» не включаю: ${why}`);
     }
     if (plan.kind === 'action') await runAction(e.dev, plan.action.name, plan.action.siid, plan.action.aiid);
@@ -227,22 +229,41 @@ export class XiaomiLink {
     await this.poll(e, false);
   }
 
-  // What Mi Home was told: "low water level" / "tank off" events from the cloud. No cloud sign-in or no
-  // answer — only the local reading decides (logged, so the reason is visible).
-  private async cloudWaterProblem(e: Entry, profile: Profile): Promise<string | null> {
+  // Remembers "no water" from the polls; a run of 2 minutes without it also means there is water.
+  private watchTank(e: Entry, prev: Record<string, Value> | null): void {
+    const now = this.now();
+    const { dry, refill } = tankSigns(e.profile!, e.attrs, prev);
+    if (dry) { e.dryAt = now; e.runSince = undefined; }
+    if (refill) e.refillAt = now;
+    if (e.attrs.power === 'on' && !dry) {
+      e.runSince ??= now;
+      if (now - e.runSince >= 2 * 60_000) e.refillAt = now;
+    } else if (!dry) e.runSince = undefined;
+  }
+
+  // "No water" said after the last refill, here or in Mi Home (cloud events, when signed in).
+  // No sign-in or no answer: only what the polls saw decides (logged, so the reason is visible).
+  private async dryProblem(e: Entry, profile: Profile): Promise<string | null> {
+    let dryAt = e.dryAt ?? 0;
+    let refillAt = e.refillAt ?? 0;
     const did = e.dev?.id;
-    if (!this.o.cloudEvent || !did || !profile.events) return null;
-    const events: Record<string, number | null> = {};
-    try {
-      for (const [event] of WATER_EVENTS) {
-        const key = profile.events.get(event);
-        if (key) events[event] = await this.o.cloudEvent(String(did), key);
+    if (this.o.cloudEvent && did && profile.events) {
+      try {
+        for (const [names, isDry] of [[DRY_EVENTS, true], [REFILL_EVENTS, false]] as const) {
+          for (const name of names) {
+            const key = profile.events.get(name);
+            const at = key ? await this.o.cloudEvent(String(did), key) : null;
+            if (at && isDry) dryAt = Math.max(dryAt, at);
+            if (at && !isDry) refillAt = Math.max(refillAt, at);
+          }
+        }
+      } catch (err) {
+        this.o.log?.(`Xiaomi «${e.cfg.name}»: события бака из облака не прочитаны — ${(err as Error).message}`);
       }
-    } catch (err) {
-      this.o.log?.(`Xiaomi «${e.cfg.name}»: события бака из облака не прочитаны — ${(err as Error).message}`);
-      return null;
     }
-    return waterEventProblem(profile, e.attrs, events, e.fullSeenAt ?? null, this.now());
+    if (!dryAt || dryAt <= refillAt) return null;
+    const at = new Date(dryAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    return `в баке нет воды (сообщил в ${at}); долей воду: запрет снимется, когда бак снимут и поставят обратно`;
   }
 
   // rooms = "Кухня, Спальня" cleans those rooms; map = "Карта2" makes that map current.

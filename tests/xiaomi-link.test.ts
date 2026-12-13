@@ -262,3 +262,40 @@ test('no cloud answer: only the local reading decides', async (t) => {
   await engine.control('Увлажнитель', 'power', 'on', 'панель');
   assert.equal(dev.state.get('2.1'), true);
 });
+
+test('deerma jsq2w: "no water" shows only after a try and clears when off — remembered until the tank is handled', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const jsq2w = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/miot', 'deerma.humidifier.jsq2w.json'), 'utf8')) as RawSpec;
+  // power 2.1, fault 2.2 (0 none, 1 no water, 2 tank off), water-shortage-fault 7.2, the-tank-filed 7.1
+  for (const [k, v] of [['2.1', false], ['2.2', 0], ['7.2', false], ['7.1', true]] as const) dev.state.set(k, v);
+  const { engine, link } = setup(dev.port, [], { hum: TOKEN }, { spec: async () => jsq2w });
+  await link.pollAll();
+
+  await engine.control('Увлажнитель', 'power', 'on', 'панель'); // nothing known yet: it is tried once
+  dev.state.set('2.1', false); dev.state.set('2.2', 1); dev.state.set('7.2', true); // it stops: no water
+  await link.pollAll();
+  dev.state.set('2.2', 0); dev.state.set('7.2', false); // off, the fault clears by itself
+  await link.pollAll();
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+  assert.equal(dev.state.get('2.1'), false, 'not tried again');
+
+  dev.state.set('2.2', 2); await link.pollAll();  // tank taken off…
+  dev.state.set('2.2', 0); await link.pollAll();  // …and put back, filled
+  await engine.control('Увлажнитель', 'power', 'on', 'панель');
+  assert.equal(dev.state.get('2.1'), true);
+});
+
+test('deerma jsq2w: Mi Home\'s "lack of water" from the cloud counts until "tank put back"', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const jsq2w = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/miot', 'deerma.humidifier.jsq2w.json'), 'utf8')) as RawSpec;
+  for (const [k, v] of [['2.1', false], ['2.2', 0], ['7.2', false], ['7.1', true]] as const) dev.state.set(k, v);
+  const events: Record<string, number | null> = { '7.2': Date.now() - 600_000, '7.1': null }; // lack-of-water, bring-water-tank
+  const { engine, link } = setup(dev.port, [], { hum: TOKEN }, { spec: async () => jsq2w, cloudEvent: async (_did, key) => events[key] ?? null });
+  await link.pollAll();
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+  events['7.1'] = Date.now() - 60_000; // the tank was put back after that
+  await engine.control('Увлажнитель', 'power', 'on', 'панель');
+  assert.equal(dev.state.get('2.1'), true);
+});

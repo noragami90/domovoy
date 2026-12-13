@@ -160,21 +160,29 @@ export function waterProblem(profile: Profile, attrs: Attrs): string | null {
   return null;
 }
 
-// The tank as Mi Home sees it: the humidifier reports "low water level" and "tank off" as events, which
-// reach only the Xiaomi cloud (the local protocol has no events). An event counts until the tank is seen
-// at least half full after it (fullSeenAt) — i.e. until it is refilled. Without a level reading at all,
-// an event counts for 12 hours.
-export const WATER_EVENTS: [event: string, why: string][] = [['low-water-level', 'в баке нет воды'], ['water-box-off', 'снят бак']];
-export function waterEventProblem(profile: Profile, attrs: Attrs, events: Record<string, number | null>, fullSeenAt: number | null, now: number): string | null {
-  const level = attrs.water_level;
+// The tank over time. Many humidifiers (deerma jsq2w) learn the tank is empty only once switched on:
+// they start, stop by themselves and raise "no water", and the fault clears again when they are off.
+// So "dry" is remembered until there is a sign of a refill. Signs come from the local poll and from
+// the events Mi Home gets through the cloud (the local protocol has no events).
+export const DRY_EVENTS = ['low-water-level', 'lack-of-water'];          // zhimi ca4, deerma
+export const REFILL_EVENTS = ['water-box-off', 'bring-water-tank'];      // the tank taken off / put back
+const truthy = (v: Value | undefined) => v === true || v === 'on';
+
+export function waterLevelHalf(profile: Profile): number | null {
   const max = profile.props.find((p) => p.attr === 'water_level')?.range?.[1];
-  const half = max !== undefined ? (max > 100 ? 125 : max) / 2 : null;
-  for (const [event, why] of WATER_EVENTS) {
-    const at = events[event];
-    if (!at || at <= (fullSeenAt ?? 0)) continue;
-    if (typeof level === 'number' && half !== null) { if (level < half) return why; } else if (now - at < 12 * 3600_000) return why;
-  }
-  return null;
+  return max === undefined ? null : (max > 100 ? 125 : max) / 2;
+}
+
+// One poll: did it show an empty tank, or a sign the tank was handled (taken off, put back, filled)?
+export function tankSigns(profile: Profile, attrs: Attrs, prev: Attrs | null): { dry: boolean; refill: boolean } {
+  const level = attrs.water_level;
+  const half = waterLevelHalf(profile);
+  const dry = attrs.fault === 'insufficient-water' || truthy(attrs['custom.water_shortage_fault']) || (typeof level === 'number' && level <= 0);
+  const tank = 'custom.the_tank_filed';
+  const refill = attrs.fault === 'water-separation'
+    || (typeof level === 'number' && half !== null && (level >= half || (half > 50 && level === 127)))
+    || (!!prev && tank in attrs && tank in prev && attrs[tank] !== prev[tank]);
+  return { dry, refill };
 }
 
 // Downloads the spec of a model (newest released version) once; later starts read the cache.
