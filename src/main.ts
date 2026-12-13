@@ -232,7 +232,7 @@ async function main(): Promise<void> {
     log(`Веб-панель: порт ${config.panel.port}; пароль ${env.PANEL_PASSWORD ? 'из PANEL_PASSWORD' : `в файле ${passwordFile}${generated ? ' (создан сейчас)' : ''}`}`);
   }
 
-  store.addEvent(Date.now(), 'system', 'engine', `Движок запущен, правил: ${rules.length}`);
+  store.addEvent(Date.now(), 'system', 'engine', `Движок запущен (версия ${(process.env.DOMOVOY_VERSION ?? 'dev').slice(0, 7)}), правил: ${rules.length}`);
   cubeLink.start();
   backups.start(log);
   const prune = () => store.prune(Date.now());

@@ -21,7 +21,8 @@ EXPOSE 8765
 CMD ["node", "--disable-warning=ExperimentalWarning", "sim/server.ts"]
 
 FROM base AS app
-ENV DOMOVOY_CONFIG=/data/config.yaml
+ARG GIT_SHA=dev
+ENV DOMOVOY_CONFIG=/data/config.yaml DOMOVOY_VERSION=$GIT_SHA
 VOLUME /data
 WORKDIR /data
 CMD ["node", "--disable-warning=ExperimentalWarning", "/app/src/main.ts"]

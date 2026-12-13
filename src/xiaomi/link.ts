@@ -49,6 +49,7 @@ interface Entry {
   refillAt?: number;               // … and last sign of a refill (tank handled, filled, or a long run)
   runSince?: number;               // on without "no water" since then
   wroteAt?: number;                // last time Domovoy itself switched it
+  onByUsAt?: number;               // last time Domovoy switched it on
 }
 
 const ROOMS_EVERY_MS = 10 * 60_000;
@@ -243,6 +244,7 @@ export class XiaomiLink {
       if (why) throw new Error(`«${e.cfg.name}» не включаю: ${why}`);
     }
     e.wroteAt = this.now();
+    if (attr === 'power' && plan.kind === 'prop' && plan.value === true) e.onByUsAt = e.wroteAt;
     if (plan.kind === 'action') await runAction(e.dev, plan.action.name, plan.action.siid, plan.action.aiid);
     else await setProperty(e.dev, plan.prop.attr, plan.prop, plan.value);
     if (plan.kind === 'prop') e.attrs[attr] = value; // shown at once; the poll below confirms
@@ -252,7 +254,14 @@ export class XiaomiLink {
   // Remembers "no water" from the polls; a run of 2 minutes without it also means there is water.
   private watchTank(e: Entry, prev: Record<string, Value> | null): void {
     const now = this.now();
-    const { dry, refill } = tankSigns(e.profile!, e.attrs, prev);
+    const signs = tankSigns(e.profile!, e.attrs, prev);
+    // Switched on by Domovoy and off by itself within 3 minutes: that is how it says "no water",
+    // even when it raises no fault this time.
+    const stoppedItself = prev?.power === 'on' && e.attrs.power === 'off' && !!e.onByUsAt
+      && now - e.onByUsAt < 3 * 60_000 && now - (e.wroteAt ?? 0) > 15_000;
+    if (stoppedItself) this.o.log?.(`Xiaomi «${e.cfg.name}»: выключился сам через ${Math.round((now - e.onByUsAt!) / 1000)} с после включения — считаю, что нет воды`);
+    const dry = signs.dry || stoppedItself;
+    const { refill } = signs;
     const wasDry = (e.dryAt ?? 0) > (e.refillAt ?? 0);
     if (dry) { e.dryAt = now; e.runSince = undefined; }
     if (refill) e.refillAt = now;

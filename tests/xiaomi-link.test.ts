@@ -315,3 +315,18 @@ test('deerma jsq2w: "no water" survives a restart of Domovoy', async (t) => {
   await assert.rejects(again.engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
   assert.equal(dev.state.get('2.1'), false);
 });
+
+test('deerma jsq2w: switched on by Domovoy and off by itself within minutes — no water, even with no fault', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const jsq2w = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/miot', 'deerma.humidifier.jsq2w.json'), 'utf8')) as RawSpec;
+  for (const [k, v] of [['2.1', false], ['2.2', 0], ['7.2', false], ['7.1', true]] as const) dev.state.set(k, v);
+  let now = Date.now();
+  const { engine, link } = setup(dev.port, [], { hum: TOKEN }, { spec: async () => jsq2w, now: () => now });
+  await link.pollAll();
+  await engine.control('Увлажнитель', 'power', 'on', 'панель');
+  now += 60_000;
+  dev.state.set('2.1', false); // stops by itself, no fault raised
+  await link.pollAll();
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+});
