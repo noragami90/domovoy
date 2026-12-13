@@ -118,6 +118,7 @@ async function main(): Promise<void> {
       cacheDir: join(dirname(config.configPath), 'miot-specs'), pollMs: config.xiaomi.poll_seconds * 1000,
       // A humidifier's "out of water" reaches only the cloud; used when signed in (Система → Xiaomi → Облако).
       cloudEvent: (did, key) => (cloud.signedIn ? cloud.lastEvent(did, key) : Promise.resolve(null)),
+      tankFile: join(dirname(resolve(config.db)), 'xiaomi-tanks.json'),
     });
     xiaomi = next;
     for (const id of before) if (!config.xiaomi.devices[id]) void engine.handleCubeEvent({ type: 'removed', id: `xiaomi:${id}` });

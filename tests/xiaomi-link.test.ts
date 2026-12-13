@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Device } from '../src/cube/normalize.ts';
@@ -298,4 +299,19 @@ test('deerma jsq2w: Mi Home\'s "lack of water" from the cloud counts until "tank
   events['7.1'] = Date.now() - 60_000; // the tank was put back after that
   await engine.control('Увлажнитель', 'power', 'on', 'панель');
   assert.equal(dev.state.get('2.1'), true);
+});
+
+test('deerma jsq2w: "no water" survives a restart of Domovoy', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  const jsq2w = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/miot', 'deerma.humidifier.jsq2w.json'), 'utf8')) as RawSpec;
+  const tankFile = join(mkdtempSync(join(tmpdir(), 'domovoy-')), 'xiaomi-tanks.json');
+  for (const [k, v] of [['2.1', false], ['2.2', 1], ['7.2', true], ['7.1', true]] as const) dev.state.set(k, v);
+  const first = setup(dev.port, [], { hum: TOKEN }, { spec: async () => jsq2w, tankFile });
+  await first.link.pollAll(); // sees "no water"
+  dev.state.set('2.2', 0); dev.state.set('7.2', false); // fault clears; then Domovoy restarts
+  const again = setup(dev.port, [], { hum: TOKEN }, { spec: async () => jsq2w, tankFile });
+  await again.link.pollAll();
+  await assert.rejects(again.engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+  assert.equal(dev.state.get('2.1'), false);
 });

@@ -2,6 +2,8 @@
 // its MIoT spec turns values into attributes, and the engine sees it like any CUBE device
 // (id "xiaomi:<id>", source "xiaomi"). Writes from rules and the panel come back through write().
 // A Xiaomi TV (kind: tv) is not miIO: it takes remote keys over HTTP (see tv.ts) and needs no token.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Device, Value } from '../cube/normalize.ts';
 import { getProperties, MiioDevice, runAction, setProperty } from './miio.ts';
 import { buildProfile, loadSpec, planWrite, toAttrs, DRY_EVENTS, REFILL_EVENTS, tankSigns, waterProblem, type Profile, type RawSpec } from './spec.ts';
@@ -27,6 +29,7 @@ export interface XiaomiLinkOptions {
   tv?: (host: string, mac?: string) => MiTv;             // tests: a TV on localhost
   wakeChecksMs?: number[];                               // after Wake-on-LAN: re-read the TV at these delays
   cloudEvent?: (did: string, key: string) => Promise<number | null>; // the Xiaomi cloud: when a device last reported an event
+  tankFile?: string;                             // humidifiers' "no water" / refill times, kept across restarts
 }
 
 interface Entry {
@@ -45,6 +48,7 @@ interface Entry {
   dryAt?: number;                  // a humidifier: last time it said "no water"
   refillAt?: number;               // … and last sign of a refill (tank handled, filled, or a long run)
   runSince?: number;               // on without "no water" since then
+  wroteAt?: number;                // last time Domovoy itself switched it
 }
 
 const ROOMS_EVERY_MS = 10 * 60_000;
@@ -63,6 +67,7 @@ export class XiaomiLink {
     this.o = o;
     this.pollMs = o.pollMs ?? 30_000;
     this.now = o.now ?? Date.now;
+    const tanks = this.readTanks();
     for (const [id, cfg] of Object.entries(o.devices)) {
       if (cfg.kind === 'tv') {
         const tv = (o.tv ?? ((host, mac) => new MiTv(host, { fetchImpl: o.fetchImpl, mac })))(cfg.host, cfg.mac);
@@ -73,6 +78,20 @@ export class XiaomiLink {
       const dev = token ? (o.connect ?? ((host, t) => new MiioDevice({ host, token: t })))(cfg.host, token) : null;
       this.entries.set(xiaomiId(id), { id, cfg, dev, tv: null, profile: null, model: cfg.model ?? null, online: false, attrs: {}, error: token ? null : 'нет токена — впиши его в панели: Система → Xiaomi', lastSeenAt: null });
     }
+    for (const e of this.entries.values()) Object.assign(e, tanks[e.id] ?? {});
+  }
+
+  private readTanks(): Record<string, { dryAt?: number; refillAt?: number }> {
+    if (!this.o.tankFile || !existsSync(this.o.tankFile)) return {};
+    try { return JSON.parse(readFileSync(this.o.tankFile, 'utf8')); } catch { return {}; }
+  }
+
+  private saveTanks(): void {
+    if (!this.o.tankFile) return;
+    const out: Record<string, { dryAt?: number; refillAt?: number }> = {};
+    for (const e of this.entries.values()) if (e.dryAt || e.refillAt) out[e.id] = { dryAt: e.dryAt, refillAt: e.refillAt };
+    try { mkdirSync(dirname(this.o.tankFile), { recursive: true }); writeFileSync(this.o.tankFile, JSON.stringify(out)); }
+    catch (err) { this.o.log?.(`Xiaomi: не сохранил состояние бака — ${(err as Error).message}`); }
   }
 
   get size(): number { return this.entries.size; }
@@ -223,6 +242,7 @@ export class XiaomiLink {
       const why = waterProblem(e.profile, e.attrs) ?? await this.dryProblem(e, e.profile);
       if (why) throw new Error(`«${e.cfg.name}» не включаю: ${why}`);
     }
+    e.wroteAt = this.now();
     if (plan.kind === 'action') await runAction(e.dev, plan.action.name, plan.action.siid, plan.action.aiid);
     else await setProperty(e.dev, plan.prop.attr, plan.prop, plan.value);
     if (plan.kind === 'prop') e.attrs[attr] = value; // shown at once; the poll below confirms
@@ -233,12 +253,22 @@ export class XiaomiLink {
   private watchTank(e: Entry, prev: Record<string, Value> | null): void {
     const now = this.now();
     const { dry, refill } = tankSigns(e.profile!, e.attrs, prev);
+    const wasDry = (e.dryAt ?? 0) > (e.refillAt ?? 0);
     if (dry) { e.dryAt = now; e.runSince = undefined; }
     if (refill) e.refillAt = now;
     if (e.attrs.power === 'on' && !dry) {
       e.runSince ??= now;
       if (now - e.runSince >= 2 * 60_000) e.refillAt = now;
     } else if (!dry) e.runSince = undefined;
+    const isDry = (e.dryAt ?? 0) > (e.refillAt ?? 0);
+    if (isDry !== wasDry) {
+      this.o.log?.(`Xiaomi «${e.cfg.name}»: ${isDry ? 'нет воды — не включаю, пока бак не снимут и не поставят' : 'вода есть — снова можно включать'}`);
+      this.saveTanks(); // only the turns are saved: the order of the two times is what counts
+    }
+    // Switched on, but not by Domovoy: Mi Home, Алиса, a schedule or the button — named in the log.
+    if (prev?.power === 'off' && e.attrs.power === 'on' && now - (e.wroteAt ?? 0) > 15_000) {
+      this.o.log?.(`Xiaomi «${e.cfg.name}»: включили не через Домового (Mi Home, Алиса, расписание или кнопка)`);
+    }
   }
 
   // "No water" said after the last refill, here or in Mi Home (cloud events, when signed in).
