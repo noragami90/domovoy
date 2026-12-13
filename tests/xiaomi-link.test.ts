@@ -42,7 +42,7 @@ async function humidifier() {
   return { port, state, close: () => sock.close(), setAlive: (v: boolean) => { alive = v; } };
 }
 
-function setup(port: number, rules = [] as ReturnType<typeof ruleYaml>[], tokens: Record<string, string> = { hum: TOKEN }) {
+function setup(port: number, rules = [] as ReturnType<typeof ruleYaml>[], tokens: Record<string, string> = { hum: TOKEN }, extra: Partial<ConstructorParameters<typeof XiaomiLink>[0]> = {}) {
   const store = new Store(':memory:');
   const clock = new FakeClock();
   const cubeWrites: unknown[] = [];
@@ -57,6 +57,7 @@ function setup(port: number, rules = [] as ReturnType<typeof ruleYaml>[], tokens
     devices: { hum: { name: 'Увлажнитель', host: '127.0.0.1' } }, tokens, sink: engine, cacheDir: '/nonexistent',
     connect: (host, token) => new MiioDevice({ host, port, token, timeoutMs: 300, retries: 0 }),
     spec: async () => spec,
+    ...extra,
   });
   return { engine, link, store, cubeWrites };
 }
@@ -224,4 +225,40 @@ then:
   assert.equal(dev.state.get('2.1'), true);
   await engine.control('Увлажнитель', 'power', 'off', 'панель');
   assert.equal(dev.state.get('2.1'), false, 'switching off is never blocked');
+});
+
+test('Mi Home said "low water level": not switched on until the tank is refilled, even if the level is not 0', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  dev.state.set('2.7', 18); // low, but not 0: the local reading alone lets it through
+  const asked: string[] = [];
+  let lowWaterAt: number | null = Date.now() - 3600_000;
+  const { engine, link } = setup(dev.port, [], { hum: TOKEN }, {
+    cloudEvent: async (did, key) => { asked.push(`${did}:${key}`); return key === '2.1' ? lowWaterAt : null; },
+  });
+  await link.pollAll();
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+  assert.equal(dev.state.get('2.1'), false);
+  assert.ok(asked.some((a) => a.endsWith(':2.1')), 'asked the cloud for event 2.1 (low-water-level)');
+
+  dev.state.set('2.7', 120); // refilled
+  await link.pollAll();
+  await engine.control('Увлажнитель', 'power', 'on', 'панель');
+  assert.equal(dev.state.get('2.1'), true, 'on after the refill, though the old event is still in the cloud');
+
+  await engine.control('Увлажнитель', 'power', 'off', 'панель');
+  lowWaterAt = Date.now() + 1000; // ran dry again later
+  dev.state.set('2.7', 10);
+  await link.pollAll();
+  await assert.rejects(engine.control('Увлажнитель', 'power', 'on', 'панель'), /нет воды/);
+});
+
+test('no cloud answer: only the local reading decides', async (t) => {
+  const dev = await humidifier();
+  t.after(dev.close);
+  dev.state.set('2.7', 60);
+  const { engine, link } = setup(dev.port, [], { hum: TOKEN }, { cloudEvent: async () => { throw new Error('нужен вход в Xiaomi-облако'); } });
+  await link.pollAll();
+  await engine.control('Увлажнитель', 'power', 'on', 'панель');
+  assert.equal(dev.state.get('2.1'), true);
 });

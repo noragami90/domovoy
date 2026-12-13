@@ -4,7 +4,7 @@
 // A Xiaomi TV (kind: tv) is not miIO: it takes remote keys over HTTP (see tv.ts) and needs no token.
 import type { Device, Value } from '../cube/normalize.ts';
 import { getProperties, MiioDevice, runAction, setProperty } from './miio.ts';
-import { buildProfile, loadSpec, planWrite, toAttrs, waterProblem, type Profile, type RawSpec } from './spec.ts';
+import { buildProfile, loadSpec, planWrite, toAttrs, waterEventProblem, waterProblem, WATER_EVENTS, type Profile, type RawSpec } from './spec.ts';
 import { profileControls, tvControls, type DeviceControls } from './controls.ts';
 import { MiTv } from './tv.ts';
 import { readRooms, resolveMap, resolveRooms, roomActions, sweepRooms, switchMap, type RoomActions, type RoomsState } from './rooms.ts';
@@ -26,6 +26,7 @@ export interface XiaomiLinkOptions {
   spec?: (model: string) => Promise<RawSpec>;            // tests: a spec from fixtures
   tv?: (host: string, mac?: string) => MiTv;             // tests: a TV on localhost
   wakeChecksMs?: number[];                               // after Wake-on-LAN: re-read the TV at these delays
+  cloudEvent?: (did: string, key: string) => Promise<number | null>; // the Xiaomi cloud: when a device last reported an event
 }
 
 interface Entry {
@@ -41,6 +42,7 @@ interface Entry {
   lastSeenAt: number | null;
   roomActs?: RoomActions | null;   // a vacuum that cleans by room
   rooms?: RoomsState | null;       // its maps and the current map's rooms
+  fullSeenAt?: number;             // a humidifier: last poll that saw the tank at least half full
 }
 
 const ROOMS_EVERY_MS = 10 * 60_000;
@@ -165,6 +167,8 @@ export class XiaomiLink {
           const dev = e.dev;
           e.rooms = await readRooms((m, p) => dev.call(m, p), e.roomActs, this.now()).catch(() => e.rooms ?? null);
         }
+        const half = e.profile!.props.find((p) => p.attr === 'water_level')?.range?.[1];
+        if (typeof e.attrs.water_level === 'number' && half !== undefined && e.attrs.water_level >= (half > 100 ? 125 : half) / 2) e.fullSeenAt = this.now();
         const cur = e.rooms?.maps.find((m) => m.current);
         if (cur) e.attrs.map = cur.name;
         if (!e.online) this.o.log?.(`Xiaomi «${e.cfg.name}»: на связи (${e.model})`);
@@ -214,13 +218,31 @@ export class XiaomiLink {
     if (attr === 'power' && plan.kind === 'prop' && plan.value === true && e.profile.category === 'humidifier') {
       // Without water it only beeps. The values may be up to a poll old (the tank refilled since): read again first.
       if (waterProblem(e.profile, e.attrs)) await this.poll(e, false);
-      const why = waterProblem(e.profile, e.attrs);
+      const why = waterProblem(e.profile, e.attrs) ?? await this.cloudWaterProblem(e, e.profile);
       if (why) throw new Error(`«${e.cfg.name}» не включаю: ${why}`);
     }
     if (plan.kind === 'action') await runAction(e.dev, plan.action.name, plan.action.siid, plan.action.aiid);
     else await setProperty(e.dev, plan.prop.attr, plan.prop, plan.value);
     if (plan.kind === 'prop') e.attrs[attr] = value; // shown at once; the poll below confirms
     await this.poll(e, false);
+  }
+
+  // What Mi Home was told: "low water level" / "tank off" events from the cloud. No cloud sign-in or no
+  // answer — only the local reading decides (logged, so the reason is visible).
+  private async cloudWaterProblem(e: Entry, profile: Profile): Promise<string | null> {
+    const did = e.dev?.id;
+    if (!this.o.cloudEvent || !did || !profile.events) return null;
+    const events: Record<string, number | null> = {};
+    try {
+      for (const [event] of WATER_EVENTS) {
+        const key = profile.events.get(event);
+        if (key) events[event] = await this.o.cloudEvent(String(did), key);
+      }
+    } catch (err) {
+      this.o.log?.(`Xiaomi «${e.cfg.name}»: события бака из облака не прочитаны — ${(err as Error).message}`);
+      return null;
+    }
+    return waterEventProblem(profile, e.attrs, events, e.fullSeenAt ?? null, this.now());
   }
 
   // rooms = "Кухня, Спальня" cleans those rooms; map = "Карта2" makes that map current.

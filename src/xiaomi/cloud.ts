@@ -222,6 +222,17 @@ export class XiaomiCloud {
     throw new Error(`устройство ${did} не найдено в Xiaomi-облаке этого аккаунта`);
   }
 
+  // When a device last reported an event ("siid.eiid" of its MIoT spec) to the cloud, in ms; null if not in
+  // the last 7 days. Mi Home's own notifications (a humidifier out of water) come from these.
+  async lastEvent(did: string, key: string): Promise<number | null> {
+    const dev = await this.findDevice(did);
+    const now = Math.floor(this.now() / 1000);
+    const r = await this.call(dev.server, '/user/get_user_device_data', { did, key, type: 'event', time_start: now - 7 * 86400, time_end: now + 60, limit: 1 }) as
+      { result?: { time?: number | string }[] } | null;
+    const t = Number(r?.result?.[0]?.time);
+    return Number.isFinite(t) && t > 0 ? t * 1000 : null;
+  }
+
   // The raw map file a vacuum uploaded (ijai: object "<owner>/<did>/0").
   async mapFile(dev: CloudDevice, name = '0'): Promise<Buffer> {
     const r = await this.call(dev.server, '/v2/home/get_interim_file_url_pro', { obj_name: `${dev.owner}/${dev.did}/${name}` }) as { result?: { url?: string } };

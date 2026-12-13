@@ -9,7 +9,7 @@ import type { Attrs, Value } from '../cube/normalize.ts';
 import type { PropRef, PropValue } from './miio.ts';
 
 interface RawProp { iid: number; type: string; format: string; access: string[]; 'value-list'?: { value: number; description: string }[]; 'value-range'?: number[] }
-interface RawService { iid: number; type: string; properties?: RawProp[]; actions?: { iid: number; type: string; in?: number[] }[] }
+interface RawService { iid: number; type: string; properties?: RawProp[]; actions?: { iid: number; type: string; in?: number[] }[]; events?: { iid: number; type: string }[] }
 export interface RawSpec { type: string; services: RawService[] }
 
 export interface SpecProp extends PropRef {
@@ -22,7 +22,7 @@ export interface SpecProp extends PropRef {
   onOff?: boolean;                            // a bool shown as "on"/"off" (power)
 }
 export interface SpecAction { siid: number; aiid: number; name: string }
-export interface Profile { model: string; category: string; props: SpecProp[]; actions: Map<string, SpecAction> }
+export interface Profile { model: string; category: string; props: SpecProp[]; actions: Map<string, SpecAction>; events?: Map<string, string> } // events: name → "siid.eiid"
 
 const kind = (type: string) => type.split(':')[3] ?? type; // urn:miot-spec-v2:property:on:… → "on"
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -52,6 +52,7 @@ const ACTION_ALIASES: Record<string, string[]> = {
 export function buildProfile(model: string, spec: RawSpec): Profile {
   const props: SpecProp[] = [];
   const actions = new Map<string, SpecAction>();
+  const events = new Map<string, string>();
   const used = new Set<string>();
   const unique = (name: string, siid: number) => {
     const n = used.has(name) ? `${name}.${siid}` : name; // two services of one type (two brushes)
@@ -78,6 +79,7 @@ export function buildProfile(model: string, spec: RawSpec): Profile {
         ...(isPower || (p.format === 'bool' && prop === 'on') ? { onOff: true } : {}),
       });
     }
+    for (const ev of s.events ?? []) { const name = kind(ev.type); if (!events.has(name)) events.set(name, `${s.iid}.${ev.iid}`); }
     for (const a of s.actions ?? []) {
       if (a.in?.length) continue; // actions that need arguments (room ids, voice) are left out for now
       const name = kind(a.type);
@@ -90,7 +92,7 @@ export function buildProfile(model: string, spec: RawSpec): Profile {
     const hit = names.map((n) => actions.get(n)).find(Boolean);
     if (hit && !actions.has(alias)) actions.set(alias, hit);
   }
-  return { model, category: device, props, actions };
+  return { model, category: device, props, actions, events };
 }
 
 // Values as rules see them: value lists by name, on/off for switches, numbers as numbers.
@@ -155,6 +157,23 @@ export function waterProblem(profile: Profile, attrs: Attrs): string | null {
   const max = profile.props.find((p) => p.attr === 'water_level')?.range?.[1];
   if (max !== undefined && max > 100 && level === 127) return 'снят бак';
   if (level <= 0) return 'в баке нет воды';
+  return null;
+}
+
+// The tank as Mi Home sees it: the humidifier reports "low water level" and "tank off" as events, which
+// reach only the Xiaomi cloud (the local protocol has no events). An event counts until the tank is seen
+// at least half full after it (fullSeenAt) — i.e. until it is refilled. Without a level reading at all,
+// an event counts for 12 hours.
+export const WATER_EVENTS: [event: string, why: string][] = [['low-water-level', 'в баке нет воды'], ['water-box-off', 'снят бак']];
+export function waterEventProblem(profile: Profile, attrs: Attrs, events: Record<string, number | null>, fullSeenAt: number | null, now: number): string | null {
+  const level = attrs.water_level;
+  const max = profile.props.find((p) => p.attr === 'water_level')?.range?.[1];
+  const half = max !== undefined ? (max > 100 ? 125 : max) / 2 : null;
+  for (const [event, why] of WATER_EVENTS) {
+    const at = events[event];
+    if (!at || at <= (fullSeenAt ?? 0)) continue;
+    if (typeof level === 'number' && half !== null) { if (level < half) return why; } else if (now - at < 12 * 3600_000) return why;
+  }
   return null;
 }
 
