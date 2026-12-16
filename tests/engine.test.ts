@@ -224,3 +224,29 @@ cooldown: 15m
   await h.advance(30 * MIN);
   assert.equal(h.notes.length, 2, 'removed rule never fires again');
 });
+
+test('the same failing action is reported once, not on every repeat; a new error or a success resets it', async () => {
+  const rule = ruleYaml(`
+id: dry
+name: Сухо
+when: { all: [ { device: Санузел, attr: humidity, below: 40 } ] }
+then: [ { set: { device: Вытяжка, attr: power, to: "on" } } ]
+cooldown: 1m
+`);
+  let error: string | null = 'в баке нет воды';
+  const h = await harness([rule], { actuator: async () => { if (error) throw new Error(error); } });
+  const flicker = async () => { await h.report('Санузел', humidity(45)); await h.report('Санузел', humidity(35)); await h.advance(2 * MIN); };
+  await flicker();
+  await flicker();
+  await flicker();
+  assert.equal(h.notes.length, 1, 'three failures in a row, one message');
+  assert.match(h.notes[0]!, /не получилось.*в баке нет воды/);
+  error = 'нет связи';
+  await flicker();
+  assert.equal(h.notes.length, 2, 'a different error is news');
+  error = null;
+  await flicker();
+  error = 'нет связи';
+  await flicker();
+  assert.equal(h.notes.length, 3, 'after a success the same error is news again');
+});

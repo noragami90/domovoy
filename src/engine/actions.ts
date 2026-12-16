@@ -17,6 +17,9 @@ export interface ActionHost {
   check(conditions: Condition[]): boolean;
   describeVar(name: string, value: Value): string; // "Режим: Ночь"
   displayName?(ref: string): string;
+  // Remembers the last error of each action (null: it worked); true when this very error was already reported,
+  // so a rule that keeps firing into the same wall (an empty tank) does not repeat it every time.
+  sameFailure?(key: string, error: string | null): boolean;
 }
 
 const MAX_DEPTH = 3;
@@ -53,6 +56,7 @@ export async function runActions(host: ActionHost, owner: string, list: Action[]
   const results: ActionResult[] = [];
   for (const a of list) {
     let label = actionLabel(a, host);
+    const key = `${owner}\u0000${label}`;
     try {
       if (a.if && !host.check(a.if)) {
         results.push({ action: label, ok: true, skipped: true });
@@ -69,10 +73,11 @@ export async function runActions(host: ActionHost, owner: string, list: Action[]
         if (failed.length) throw new Error(failed.map((r) => `${r.action}: ${r.error}`).join('; '));
       }
       results.push({ action: label, ok: true });
+      host.sameFailure?.(key, null);
     } catch (err) {
       const msg = (err as Error).message;
       results.push({ action: label, ok: false, error: msg });
-      if (!('notify' in a)) await host.notifier(`«${owner}»: не получилось ${label} — ${msg}`, { source: owner }).catch(() => {});
+      if (!('notify' in a) && !host.sameFailure?.(key, msg)) await host.notifier(`«${owner}»: не получилось ${label} — ${msg}`, { source: owner }).catch(() => {});
     }
   }
   return results;

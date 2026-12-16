@@ -36,6 +36,7 @@ export async function harness(rules: Rule[], opts: {
   initial?: Record<string, Record<string, unknown>>; // device name → state at load time
   onChange?: () => void;
   scenes?: Scene[];
+  actuator?: (id: string, state: Record<string, unknown>) => Promise<void>; // instead of recording the write
   people?: Record<string, Person>;
 } = {}): Promise<Harness> {
   const clock = opts.clock ?? new FakeClock();
@@ -50,7 +51,7 @@ export async function harness(rules: Rule[], opts: {
   const engine = new Engine({
     rules, store, clock,
     notifier: async (t) => { notes.push(t); },
-    actuator: async (id, state) => { writes.push({ id, state }); },
+    actuator: async (id, state) => { writes.push({ id, state }); await opts.actuator?.(id, state); },
     vars: { mode: MODE, ac_running: { label: 'Кондиционер работает', initial: opts.acRunning ?? true } },
     scenes: opts.scenes, people: opts.people, timezone: 'Asia/Tbilisi',
     protectedDevices: opts.protectedDevices,

@@ -69,6 +69,7 @@ export class Engine {
   private readonly wakeTimers = new Map<string, unknown>();
   private readonly overrides: Map<string, RuleOverride>;
   private readonly pauseTimers = new Map<string, unknown>();
+  private readonly failures = new Map<string, string>(); // last error of each rule/scene action, reported once
   private chain: Promise<void> = Promise.resolve();
   private stopped = false;
 
@@ -392,6 +393,11 @@ export class Engine {
       isProtected: (d) => this.isProtected(d),
       write: (id, attr, value) => this.write(id, attr, value),
       notifier: (text, meta) => this.o.notifier(text, meta),
+      sameFailure: (key, error) => {
+        const same = error !== null && this.failures.get(key) === error;
+        if (error === null) this.failures.delete(key); else this.failures.set(key, error);
+        return same;
+      },
       setVar: (name, value) => {
         const changed = this.vars.set(name, value, this.o.clock.now());
         const dependents = this.rules.filter((r) => conditionsOf(r).some((c) => isVarCondition(c) && changed.includes(c.var)));
