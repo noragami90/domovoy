@@ -250,3 +250,11 @@ cooldown: 1m
   await flicker();
   assert.equal(h.notes.length, 3, 'after a success the same error is news again');
 });
+
+test('a Tuya snapshot replaces the state: a lamp back in white mode has no colour left', async () => {
+  const h = await harness([]);
+  const lamp = (attrs: Record<string, string | number>) => ({ id: 'tuya:z1', name: 'Лампа', cubeName: 'Лампа', room: null, category: 'light', model: 'Tuya 3.5', online: true, attrs, source: 'tuya' as const });
+  await h.engine.upsertDevice(lamp({ power: 'on', mode: 'colour', brightness: 40, color: '#0000ff' }));
+  await h.engine.upsertDevice(lamp({ power: 'on', mode: 'white', brightness: 40 }));
+  assert.deepEqual(h.engine.deviceList().find((d) => d.id === 'tuya:z1')!.attrs, { power: 'on', mode: 'white', brightness: 40 });
+});

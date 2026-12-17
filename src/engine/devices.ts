@@ -88,8 +88,13 @@ export class DeviceRegistry {
       prev.online = dev.online;
       onlineChange = { device: prev, attr: 'online', value: dev.online };
     }
+    // A Tuya snapshot is the whole state: what it no longer has is gone (a lamp back in white mode has no
+    // colour), not kept from before.
+    const gone = dev.source === 'tuya' ? Object.keys(prev.attrs).filter((k) => !(k in dev.attrs)) : [];
+    for (const k of gone) delete prev.attrs[k];
     const changed = Object.fromEntries(Object.entries(dev.attrs).filter(([k, v]) => prev.attrs[k] !== v));
-    return Object.keys(changed).length ? this.applyAttrs(prev.id, changed, now) : onlineChange;
+    if (Object.keys(changed).length) return this.applyAttrs(prev.id, changed, now);
+    return onlineChange ?? (gone.length ? { device: prev } : null);
   }
 
   // A replay starts from a reconstructed state: no feed, no samples, no history.
