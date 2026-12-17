@@ -50,11 +50,11 @@ async function main(): Promise<void> {
     const ids = Object.keys(config.tuya.devices);
     if (!ids.length) { console.log('В config.yaml нет tuya.devices. Добавь в панели: Система → Tuya.'); return; }
     const seen = new Map<string, Device>();
-    const link = new TuyaLink({ devices: config.tuya.devices, keys: config.tuyaKeys, missesOffline: 1, sink: { upsertDevice: async (d) => { seen.set(d.id, d); } } });
+    const link = new TuyaLink({ devices: config.tuya.devices, groups: config.tuya.groups, keys: config.tuyaKeys, missesOffline: 1, sink: { upsertDevice: async (d) => { seen.set(d.id, d); } } });
     if (cmd === 'set') {
       const [id, attr, raw] = args;
       if (!id || !attr || raw === undefined) throw new Error('нужно: set <id> <attr> <значение>');
-      if (!config.tuya.devices[id]) throw new Error(`нет «${id}» в tuya.devices; есть: ${ids.join(', ')}`);
+      if (!config.tuya.devices[id] && !config.tuya.groups[id]) throw new Error(`нет «${id}» в tuya.devices и tuya.groups; есть: ${[...ids, ...Object.keys(config.tuya.groups)].join(', ')}`);
       await link.refresh(tuyaId(id));
       const value = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
       await link.write(tuyaId(id), attr, value);
@@ -70,6 +70,10 @@ async function main(): Promise<void> {
       if (!s.online) continue;
       for (const [k, v] of Object.entries(d?.attrs ?? {})) console.log(`    ${k} = ${JSON.stringify(v)}`);
       console.log(`    сырые данные: ${JSON.stringify(link.dps(tuyaId(s.id)))}`);
+    }
+    for (const g of link.groupStatus()) {
+      console.log(`\nГруппа ${g.name} (${g.id}): ${g.devices.join(', ')} — на связи ${g.online} из ${g.devices.length}`);
+      for (const [k, v] of Object.entries(seen.get(tuyaId(g.id))?.attrs ?? {})) console.log(`    ${k} = ${JSON.stringify(v)}`);
     }
     console.log('\nВ правилах: device — имя как выше, attr — имя слева от «=».');
     return;

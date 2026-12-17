@@ -25,6 +25,7 @@ export interface Device {
   online: boolean;
   attrs: Attrs;
   source?: 'xiaomi' | 'tuya' | 'weather'; // not set: a CUBE device; weather: the virtual "Погода" (read-only)
+  partOf?: string;         // a Tuya lamp of a group (a chandelier): the group's device id; the home screen shows the group instead
 }
 
 const isScalar = (v: unknown): v is Value => v === null || ['string', 'number', 'boolean'].includes(typeof v);

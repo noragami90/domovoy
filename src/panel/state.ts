@@ -45,6 +45,7 @@ export interface PanelState {
   scenes: { id: string; name: string; description?: string }[];
   devices: {
     id: string; name: string; cubeName: string; room: string | null; category: string; model: string; online: boolean;
+    partOf: string | null; // a lamp of a Tuya group: the home screen shows the group, not each lamp
     lastSeen: number | null;
     attrs: PanelAttr[];
     controls: DeviceControls | null;
@@ -117,6 +118,7 @@ export function panelState(engine: Engine, store: Store, link: Link, simulator: 
     rules,
     devices: devices.map((d) => ({
       id: d.id, name: d.name, cubeName: d.cubeName, room: d.room, category: d.category, model: d.model, online: d.online,
+      partOf: d.partOf ?? null,
       lastSeen: x.health?.lastSeen(d.id) ?? null,
       attrs: attrsOf(d),
       controls: x.controls?.(d.id) ?? null,

@@ -80,6 +80,7 @@ export class DeviceRegistry {
       return { device: dev };
     }
     prev.model = dev.model || prev.model;
+    if (prev.partOf !== dev.partOf) { if (dev.partOf) prev.partOf = dev.partOf; else delete prev.partOf; }
     if (prev.cubeName !== dev.cubeName) { prev.cubeName = dev.cubeName; this.dress(prev); }
     let onlineChange: DeviceChange | null = null;
     if (prev.online !== dev.online) {

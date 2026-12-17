@@ -132,14 +132,14 @@ async function main(): Promise<void> {
   let tuya!: TuyaLink;
   let tuyaAbort: AbortController | undefined;
   const startTuya = () => {
-    const before = tuya ? tuya.status().map((s) => s.id) : [];
+    const before = tuya ? tuya.ids() : [];
     tuyaAbort?.abort();
     const next: TuyaLink = new TuyaLink({
-      devices: config.tuya.devices, keys: config.tuyaKeys, log, pollMs: config.tuya.poll_seconds * 1000,
+      devices: config.tuya.devices, groups: config.tuya.groups, keys: config.tuyaKeys, log, pollMs: config.tuya.poll_seconds * 1000,
       sink: { upsertDevice: (d) => { if (tuya !== next) return Promise.resolve(); if (d.online) health.touch(d.id); return engine.upsertDevice(d); } },
     });
     tuya = next;
-    for (const id of before) if (!config.tuya.devices[id]) void engine.handleCubeEvent({ type: 'removed', id: `tuya:${id}` });
+    for (const id of before) if (!config.tuya.devices[id] && !config.tuya.groups[id]) void engine.handleCubeEvent({ type: 'removed', id: `tuya:${id}` });
     tuyaAbort = new AbortController();
     if (next.size) void next.start(AbortSignal.any([abort.signal, tuyaAbort.signal])).catch((e) => log(`Tuya: ${(e as Error).message}`));
   };

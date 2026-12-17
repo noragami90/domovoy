@@ -315,7 +315,8 @@ function renderDevices() {
   const tile = (d) => deviceTile(d, { control, act });
   for (const box of document.querySelectorAll('.devices[data-room]')) {
     const room = box.dataset.room;
-    const list = state.devices.filter((d) => (room === SPARE ? !placed.has(roomOf(d)) : roomOf(d) === room));
+    // A lamp of a group (a chandelier) is controlled through the group: no tile of its own.
+    const list = state.devices.filter((d) => !d.partOf && (room === SPARE ? !placed.has(roomOf(d)) : roomOf(d) === room));
     const panel = box.closest('.panel');
     panel.classList.toggle('panel-small', list.length > 0 && list.length <= 2 && !list.some((d) => d.attrs.filter((a) => a.control === 'switch').length > 1));
     if (room === SPARE) panel.hidden = !list.length;

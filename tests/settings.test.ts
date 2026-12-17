@@ -106,6 +106,34 @@ test('settings: Tuya devices in config.yaml, their local_key in .env (any charac
   assert.deepEqual(s.applied, ['tuya', 'tuya', 'tuya']);
 });
 
+test('settings: Tuya groups — saved, checked, and a removed lamp leaves its group', () => {
+  const s = setup();
+  const lamp = (n: number) => s.settings.saveTuya(`zal_${n}`, { name: `Зал — лампа ${n}`, host: `192.168.1.6${n}`, deviceId: `bf0123456789abcde${n}`, version: '3.5' }, '0123456789abcdef');
+  for (const n of [1, 2, 3]) lamp(n);
+  assert.throws(() => s.settings.saveTuyaGroup('lustra', { name: 'Люстра', devices: ['zal_1'] }), /хотя бы 2/);
+  assert.throws(() => s.settings.saveTuyaGroup('zal_1', { name: 'Люстра', devices: ['zal_1', 'zal_2'] }), /занят устройством/);
+  assert.throws(() => s.settings.saveTuyaGroup('lustra', { name: 'Люстра', devices: ['zal_1', 'nope'] }), /нет устройства/);
+  s.settings.saveTuyaGroup('lustra', { name: 'Люстра', devices: ['zal_1', 'zal_2', 'zal_3'] });
+  assert.throws(() => s.settings.saveTuyaGroup('other', { name: 'Ещё', devices: ['zal_3', 'zal_2'] }), /уже в группе «Люстра»/);
+  lamp(0);
+  assert.throws(() => s.settings.saveTuya('lustra', { name: 'x', host: '1.2.3.4', deviceId: 'bf0123456789abcdef', version: '3.5' }), /занят группой/);
+  assert.deepEqual(loadConfig(s.configPath, s.env()).tuya.groups, { lustra: { name: 'Люстра', devices: ['zal_1', 'zal_2', 'zal_3'] } });
+  assert.deepEqual(s.settings.overview().tuya.groups, [{ id: 'lustra', name: 'Люстра', devices: ['zal_1', 'zal_2', 'zal_3'], online: 0 }]);
+  s.settings.removeTuya('zal_3');
+  assert.deepEqual(loadConfig(s.configPath, s.env()).tuya.groups.lustra?.devices, ['zal_1', 'zal_2']);
+  s.settings.removeTuya('zal_2');
+  assert.deepEqual(loadConfig(s.configPath, s.env()).tuya.groups, {}, 'one lamp left: no group');
+  s.settings.saveTuyaGroup('g', { name: 'Г', devices: ['zal_1', 'zal_0'] });
+  s.settings.removeTuyaGroup('g');
+  assert.deepEqual(Object.keys(loadConfig(s.configPath, s.env()).tuya.devices).sort(), ['zal_0', 'zal_1'], 'the lamps stay');
+});
+
+test('config: a Tuya group of unknown lamps is caught', () => {
+  const s = setup();
+  writeFileSync(s.configPath, 'tuya:\n  devices: { a: { name: A, host: 1.2.3.4, device_id: bf0123456789abcdef } }\n  groups: { g: { name: Г, devices: [a, b] } }\n');
+  assert.throws(() => loadConfig(s.configPath, {}), /нет устройства Tuya «b»/);
+});
+
 test('settings: container variables are shown, guarded, and adopted into the files', () => {
   const container = {
     PATH: '/usr/bin', CUBE_URL: 'http://192.168.1.9', TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHATS: '42',

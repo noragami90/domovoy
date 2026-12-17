@@ -167,6 +167,7 @@ export function createSystem(root, { onError, toast }) {
 
   // Tuya Wi-Fi bulbs and plugs: address, device id, protocol version and the local_key, all from npm run tuya.
   let tuyaEdit = null; // id being edited, '' for a new device
+  let groupEdit = null; // the same for a group of lamps
   function tuyaCard() {
     const t = data.settings?.tuya;
     if (!t) return null;
@@ -197,7 +198,42 @@ export function createSystem(root, { onError, toast }) {
           h('span', { class: 'sys-grow' }, h('b', {}, d.name), h('span', { class: 'muted' }, ` · ${d.host} · ${d.version} · `), h('span', { class: d.online ? 'muted' : 'ed-issue' }, status(d))),
           h('button', { class: 'btn', onclick: () => { tuyaEdit = d.id; render(); } }, 'Изменить'),
           twoStep(`tuya:${d.id}`, 'Убрать', 'Точно убрать?', run(() => api('/api/system/tuya/remove', { id: d.id }), 'Убрано')))))) : null,
-      tuyaEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { tuyaEdit = ''; render(); } }, 'Добавить устройство')));
+      tuyaEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { tuyaEdit = ''; render(); } }, 'Добавить устройство')),
+      t.devices.length >= 2 ? tuyaGroups(t) : null);
+  }
+
+  // Lamps that work as one (a chandelier): one tile on the home screen, a command goes to all of them.
+  function tuyaGroups(t) {
+    const groups = t.groups ?? [];
+    const nameOf = (id) => t.devices.find((d) => d.id === id)?.name ?? id;
+    const form = (g) => {
+      const isNew = !g;
+      const id = h('input', { type: 'text', class: 'sys-input', value: g?.id ?? '', disabled: !isNew, placeholder: 'lustra_zal', 'aria-label': 'id группы (латиница)' });
+      const name = h('input', { type: 'text', class: 'sys-input', value: g?.name ?? '', placeholder: 'Люстра в зале', 'aria-label': 'Имя группы' });
+      const busy = new Map(groups.filter((x) => x.id !== g?.id).flatMap((x) => x.devices.map((m) => [m, x.name])));
+      const boxes = t.devices.map((d) => ({ d, box: h('input', { type: 'checkbox', checked: g?.devices.includes(d.id) ?? false, disabled: busy.has(d.id) }) }));
+      const save = run(async () => {
+        await api('/api/system/tuya/group', { id: id.value.trim(), name: name.value, devices: boxes.filter((x) => x.box.checked).map((x) => x.d.id) });
+        groupEdit = null;
+      }, 'Группа сохранена');
+      return h('div', { class: 'sys-xform' },
+        field('id', id), field('Имя', name),
+        h('ul', { class: 'sys-list' }, boxes.map(({ d, box }) => h('li', { class: 'sys-item' }, h('label', { class: 'sys-check' }, box, d.name,
+          busy.has(d.id) ? h('span', { class: 'muted' }, ` · уже в «${busy.get(d.id)}»`) : null)))),
+        hint('Группа — отдельное устройство с этим именем: в панели вместо её ламп одна плитка, в правилах — одно устройство. Лампы остаются и сами по себе.'),
+        h('div', { class: 'sys-actions' }, h('button', { class: 'btn primary', onclick: save }, 'Сохранить'),
+          h('button', { class: 'btn', onclick: () => { groupEdit = null; render(); } }, 'Отмена')));
+    };
+    return [
+      sub('Группы — несколько ламп как одна'),
+      groups.length ? h('ul', { class: 'sys-list' }, groups.map((g) => h('li', { class: 'sys-xdev' },
+        groupEdit === g.id ? form(g) : h('div', { class: 'sys-item' },
+          h('span', { class: 'sys-grow' }, h('b', {}, g.name), h('span', { class: 'muted' }, ` · ${g.devices.map(nameOf).join(', ')} · `),
+            h('span', { class: g.online === g.devices.length ? 'muted' : 'ed-issue' }, `в сети ${g.online} из ${g.devices.length}`)),
+          h('button', { class: 'btn', onclick: () => { groupEdit = g.id; render(); } }, 'Изменить'),
+          twoStep(`tuyagroup:${g.id}`, 'Убрать', 'Точно убрать?', run(() => api('/api/system/tuya/group/remove', { id: g.id }), 'Группа убрана, лампы остались')))))) : null,
+      groupEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { groupEdit = ''; render(); } }, 'Объединить лампы')),
+    ];
   }
 
   // The Xiaomi cloud: only for the vacuum's map picture. Sign-in by QR in Mi Home, no password here.

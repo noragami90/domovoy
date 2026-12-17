@@ -51,6 +51,7 @@ export interface SettingsOverview {
   };
   tuya: {
     devices: { id: string; name: string; host: string; deviceId: string; version: TuyaVersion; hasKey: boolean; keyFromContainer: boolean; online: boolean; kind: string | null; error: string | null }[];
+    groups: { id: string; name: string; devices: string[]; online: number }[];
   };
 }
 
@@ -101,6 +102,7 @@ export class Settings {
             keyFromContainer: this.container(keyVar(id)), online: s?.online ?? false, kind: s?.kind ?? null, error: s?.error ?? null,
           };
         }),
+        groups: Object.entries(config.tuya.groups).map(([id, g]) => ({ id, name: g.name, devices: [...g.devices], online: g.devices.filter((m) => tuya.get(m)?.online).length })),
       },
     };
   }
@@ -220,6 +222,7 @@ export class Settings {
   saveTuya(id: string, dev: { name: string; host: string; deviceId: string; version: string }, key?: string | null): void {
     const { config } = this.d;
     if (!/^[a-z0-9_]{1,30}$/.test(id)) throw new Error('id устройства: латиница в нижнем регистре, цифры, _ (например lamp_kitchen)');
+    if (config.tuya.groups[id]) throw new Error(`id «${id}» уже занят группой — выбери другой`);
     const name = dev.name.trim();
     const host = dev.host.trim();
     const deviceId = dev.deviceId.trim();
@@ -247,11 +250,50 @@ export class Settings {
     const { config } = this.d;
     const dev = config.tuya.devices[id];
     if (!dev) throw new Error(`нет устройства Tuya «${id}»`);
+    // Its groups lose it; a group left with one lamp is no group any more.
+    for (const [gid, g] of Object.entries(config.tuya.groups)) {
+      if (!g.devices.includes(id)) continue;
+      const rest = g.devices.filter((m) => m !== id);
+      editConfigFile(config.configPath, setValue(['tuya', 'groups', gid], rest.length >= 2 ? { name: g.name, devices: rest } : null));
+      if (rest.length >= 2) g.devices = rest; else delete config.tuya.groups[gid];
+    }
     editConfigFile(config.configPath, setValue(['tuya', 'devices', id], null));
     if (!this.container(keyVar(id))) { saveEnvValue(this.d.envPath, keyVar(id), null); delete config.tuyaKeys[id]; }
     delete config.tuya.devices[id];
     this.d.apply.tuya?.();
     this.d.event(`Tuya: «${dev.name}» убрано`);
+  }
+
+  // A group of lamps that work as one (a chandelier). A lamp sits in one group at most.
+  saveTuyaGroup(id: string, group: { name: string; devices: string[] }): void {
+    const { config } = this.d;
+    if (!/^[a-z0-9_]{1,30}$/.test(id)) throw new Error('id группы: латиница в нижнем регистре, цифры, _ (например lustra_zal)');
+    if (config.tuya.devices[id]) throw new Error(`id «${id}» уже занят устройством — выбери другой`);
+    const name = group.name.trim();
+    if (!name || name.length > 60) throw new Error('имя — от 1 до 60 знаков');
+    const devices = [...new Set(group.devices)];
+    for (const m of devices) if (!config.tuya.devices[m]) throw new Error(`нет устройства Tuya «${m}»`);
+    if (devices.length < 2) throw new Error('в группе хотя бы 2 лампы');
+    for (const [gid, g] of Object.entries(config.tuya.groups)) {
+      const taken = gid === id ? [] : g.devices.filter((m) => devices.includes(m));
+      if (taken.length) throw new Error(`«${config.tuya.devices[taken[0]!]!.name}» уже в группе «${g.name}»`);
+    }
+    const before = config.tuya.groups[id];
+    const entry = { name, devices };
+    editConfigFile(config.configPath, setValue(['tuya', 'groups', id], entry));
+    config.tuya.groups[id] = entry;
+    this.d.apply.tuya?.();
+    this.d.event(`Tuya: группа «${name}» ${before ? 'изменена' : 'создана'}`);
+  }
+
+  removeTuyaGroup(id: string): void {
+    const { config } = this.d;
+    const g = config.tuya.groups[id];
+    if (!g) throw new Error(`нет группы Tuya «${id}»`);
+    editConfigFile(config.configPath, setValue(['tuya', 'groups', id], null));
+    delete config.tuya.groups[id];
+    this.d.apply.tuya?.();
+    this.d.event(`Tuya: группа «${g.name}» убрана, лампы остались`);
   }
 
   // ── container variables → files ──

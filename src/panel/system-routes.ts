@@ -22,6 +22,8 @@
 //   POST /api/system/xiaomi/remove   {"id": "vacuum"}
 //   POST /api/system/tuya            {"id": "lamp", "name": "Лампа", "host": "192.168.1.60", "deviceId": "bf…", "version": "3.3", "key"?: "…" | null}
 //   POST /api/system/tuya/remove     {"id": "lamp"}
+//   POST /api/system/tuya/group      {"id": "lustra", "name": "Люстра", "devices": ["zal_1", "zal_2", "zal_3"]}
+//   POST /api/system/tuya/group/remove {"id": "lustra"}
 //   POST /api/system/xiaomi/cloud/qr     start the QR sign-in to the Xiaomi cloud (for the vacuum map)
 //   POST /api/system/xiaomi/cloud/logout forget the cloud session
 //   POST /api/system/adopt           copy the container's variables into the settings files
@@ -120,6 +122,16 @@ export async function systemRoute(req: IncomingMessage, res: ServerResponse, pat
     if (path === '/api/system/tuya') {
       if (typeof body.id !== 'string' || typeof body.name !== 'string' || typeof body.host !== 'string' || typeof body.deviceId !== 'string') throw new HttpError(400, 'нужны id, name, host и deviceId');
       sys.settings.saveTuya(body.id, { name: body.name, host: body.host, deviceId: body.deviceId, version: String(body.version ?? '3.3') }, opt(body.key));
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/tuya/group') {
+      if (typeof body.id !== 'string' || typeof body.name !== 'string' || !Array.isArray(body.devices) || !body.devices.every((d: unknown) => typeof d === 'string')) throw new HttpError(400, 'нужны id, name и devices (список id ламп)');
+      sys.settings.saveTuyaGroup(body.id, { name: body.name, devices: body.devices });
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/tuya/group/remove') {
+      if (typeof body.id !== 'string') throw new HttpError(400, 'нужен id');
+      sys.settings.removeTuyaGroup(body.id);
       return json(res, 200, { ok: true });
     }
     if (path === '/api/system/tuya/remove') {

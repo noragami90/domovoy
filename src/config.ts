@@ -69,7 +69,17 @@ const configSchema = z.object({
       device_id: z.string().trim().regex(/^[A-Za-z0-9]{10,32}$/, 'device_id Tuya — латиница и цифры, как в приложении (bf…)'),
       version: z.enum(['3.1', '3.3', '3.4', '3.5']).default('3.3'),
     }).strict()).default({}),
-  }).strict().default({ poll_seconds: 30, devices: {} }),
+    // Lamps that work as one (a chandelier): one more device, its commands go to all of them.
+    groups: z.record(z.string().regex(/^[a-z0-9_]+$/, 'id группы Tuya: латиница, цифры, _'), z.object({
+      name: z.string().trim().min(1).max(60),
+      devices: z.array(z.string()).min(2, 'в группе хотя бы 2 устройства'),
+    }).strict()).default({}),
+  }).strict().superRefine((t, ctx) => {
+    for (const [id, g] of Object.entries(t.groups)) {
+      if (t.devices[id]) ctx.addIssue({ code: 'custom', path: ['groups', id], message: `id группы «${id}» уже занят устройством` });
+      for (const m of g.devices) if (!t.devices[m]) ctx.addIssue({ code: 'custom', path: ['groups', id, 'devices'], message: `нет устройства Tuya «${m}»` });
+    }
+  }).default({ poll_seconds: 30, devices: {}, groups: {} }),
   // Rooms in the order they are shown.
   rooms: z.array(z.string().trim().min(1).max(40)).default([]),
 }).strict();

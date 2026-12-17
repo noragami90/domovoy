@@ -282,3 +282,42 @@ test('a lamp switched off at the wall goes offline after two missed polls; no ke
   assert.match(bare.link.status()[0]!.error ?? '', /нет ключа/);
   await assert.rejects(bare.link.write('tuya:lamp', 'power', 'on'), /нет ключа/);
 });
+
+test('a group (a chandelier): one device, a command goes to every lamp, a dead lamp is named', async () => {
+  const store = new Store(':memory:');
+  let link: TuyaLink;
+  const engine = new Engine({
+    rules: [], store, clock: new FakeClock(), notifier: async () => {}, actuator: async () => {},
+    writer: async (d: Device, attr, value) => link.write(d.id, attr, value),
+  });
+  const alive = { on: true };
+  const lamps = {
+    z1: fakeClient({ 20: true, 21: 'white', 22: 500, 23: 300, 24: '000003e803e8' }),
+    z2: fakeClient({ 20: true, 21: 'white', 22: 500, 23: 300, 24: '000003e803e8' }, alive),
+    z3: fakeClient({ 20: false, 21: 'white', 22: 1000, 23: 0, 24: '000003e803e8' }),
+  };
+  const cfg = (n: number) => ({ name: `Зал — лампа ${n}`, host: '127.0.0.1', device_id: DEV_ID, version: '3.5' as const });
+  link = new TuyaLink({
+    devices: { z1: cfg(1), z2: cfg(2), z3: cfg(3) }, groups: { lustra: { name: 'Люстра', devices: ['z3', 'z1', 'z2'] } },
+    keys: { z1: KEY.toString(), z2: KEY.toString(), z3: KEY.toString() }, sink: engine,
+    connect: (c) => lamps[`z${c.name.at(-1)}` as keyof typeof lamps],
+  });
+  await link.pollAll();
+  const dev = (id: string) => engine.deviceList().find((d) => d.id === id)!;
+  assert.deepEqual([dev('tuya:lustra').category, dev('tuya:lustra').online, dev('tuya:lustra').model], ['light', true, 'Tuya · 3 лампы']);
+  assert.equal(dev('tuya:lustra').attrs.brightness, 50, 'a lit lamp leads, not the first one that is off');
+  assert.deepEqual(['z1', 'z2', 'z3'].map((m) => dev(`tuya:${m}`).partOf), ['tuya:lustra', 'tuya:lustra', 'tuya:lustra']);
+  assert.deepEqual(link.ids().sort(), ['lustra', 'z1', 'z2', 'z3']);
+  assert.equal(link.controls('tuya:lustra')?.main[0], 'power');
+
+  await engine.control('Люстра', 'brightness', 80, 'панель');
+  for (const l of Object.values(lamps)) assert.deepEqual(l.writes.at(-1), { 22: 800 });
+  assert.deepEqual(['tuya:lustra', 'tuya:z1', 'tuya:z3'].map((id) => dev(id).attrs.brightness), [80, 80, 80]);
+  await engine.control('Люстра', 'power', 'off', 'панель');
+  assert.equal(dev('tuya:lustra').attrs.power, 'off');
+
+  alive.on = false;
+  await assert.rejects(link.write('tuya:lustra', 'power', 'on'), /«Зал — лампа 2»: не отвечает \(остальные 2 из 3 — готово\)/);
+  assert.deepEqual([dev('tuya:z1').attrs.power, dev('tuya:z3').attrs.power], ['on', 'on']);
+  assert.deepEqual(link.groupStatus(), [{ id: 'lustra', name: 'Люстра', devices: ['z3', 'z1', 'z2'], online: 3 }]);
+});

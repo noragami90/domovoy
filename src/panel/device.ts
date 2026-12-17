@@ -16,6 +16,8 @@ export interface DevicePage {
   scenes: { id: string; name: string }[];
   events: FeedEvent[];
   controls: DeviceControls | null; // Xiaomi: commands and settings beyond on/off
+  group: { id: string; name: string } | null;      // a lamp of a Tuya group (a chandelier)
+  members: { id: string; name: string; online: boolean }[]; // a Tuya group: its lamps
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -48,5 +50,7 @@ export function devicePage(engine: Engine, store: Store, health: Health | undefi
     ...deviceUsage(engine, d),
     events: store.events({ ref: d.id, limit: 20 }),
     controls: controls?.(d.id) ?? null,
+    group: (() => { const g = d.partOf ? engine.deviceList().find((x) => x.id === d.partOf) : undefined; return g ? { id: g.id, name: g.name } : null; })(),
+    members: engine.deviceList().filter((x) => x.partOf === d.id).map((x) => ({ id: x.id, name: x.name, online: x.online })),
   };
 }
