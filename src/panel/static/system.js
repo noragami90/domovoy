@@ -5,7 +5,7 @@ import { ago, api, clock, fill, h } from './dom.js';
 import { icon } from './icons.js';
 
 const size = (n) => (n > 1_048_576 ? `${(n / 1_048_576).toFixed(1).replace('.', ',')} МБ` : `${Math.max(1, Math.round(n / 1024))} КБ`);
-const SECTIONS = [['cube', 'CUBE'], ['telegram', 'Telegram'], ['ai', 'Claude'], ['place', 'Место'], ['xiaomi', 'Xiaomi'], ['rooms', 'Комнаты и имена'], ['devices', 'Устройства'], ['backups', 'Резервные копии'], ['access', 'Доступ'], ['log', 'Лог']];
+const SECTIONS = [['cube', 'CUBE'], ['telegram', 'Telegram'], ['ai', 'Claude'], ['place', 'Место'], ['xiaomi', 'Xiaomi'], ['tuya', 'Tuya'], ['rooms', 'Комнаты и имена'], ['devices', 'Устройства'], ['backups', 'Резервные копии'], ['access', 'Доступ'], ['log', 'Лог']];
 
 // A section: an icon in a circle, the title and, on the right, how it is doing.
 const section = (id, ic, title, status, ...body) => h('section', { class: 'card sys-card', id: `sys-${id}` },
@@ -165,6 +165,41 @@ export function createSystem(root, { onError, toast }) {
       cloudBlock(x.cloud));
   }
 
+  // Tuya Wi-Fi bulbs and plugs: address, device id, protocol version and the local_key, all from npm run tuya.
+  let tuyaEdit = null; // id being edited, '' for a new device
+  function tuyaCard() {
+    const t = data.settings?.tuya;
+    if (!t) return null;
+    const online = t.devices.filter((d) => d.online).length;
+    const form = (d) => {
+      const isNew = !d;
+      const id = h('input', { type: 'text', class: 'sys-input', value: d?.id ?? '', disabled: !isNew, placeholder: 'lamp_kitchen', 'aria-label': 'id (латиница)' });
+      const name = h('input', { type: 'text', class: 'sys-input', value: d?.name ?? '', placeholder: 'Лампа на кухне', 'aria-label': 'Имя' });
+      const host = h('input', { type: 'text', class: 'sys-input', value: d?.host ?? '', placeholder: '192.168.1.60', 'aria-label': 'IP-адрес' });
+      const devId = h('input', { type: 'text', class: 'sys-input', value: d?.deviceId ?? '', placeholder: 'bf1234…', 'aria-label': 'device_id' });
+      const version = h('select', { 'aria-label': 'Версия протокола' }, ['3.1', '3.3', '3.4', '3.5'].map((v) => h('option', { value: v, selected: (d?.version ?? '3.3') === v }, v)));
+      const key = h('input', { type: 'password', class: 'sys-input', autocomplete: 'off', disabled: d?.keyFromContainer, placeholder: d?.keyFromContainer ? 'задан в контейнере' : d?.hasKey ? 'сохранён — оставь пустым' : '16 знаков', 'aria-label': 'local_key' });
+      const save = run(async () => {
+        await api('/api/system/tuya', { id: id.value.trim(), name: name.value, host: host.value, deviceId: devId.value, version: version.value, ...(key.value.trim() ? { key: key.value } : {}) });
+        tuyaEdit = null;
+      }, 'Сохранено, опрашиваю устройство');
+      return h('div', { class: 'sys-xform' },
+        field('id', id), field('Имя', name), field('Адрес', host), field('device_id', devId), field('Версия', version), field('local_key', key),
+        hint('Адрес, device_id и версию показывает npm run tuya -- scan. local_key — из облака Tuya, один раз: npm run tuya -- help. Лучше закрепить за лампой постоянный IP в роутере.'),
+        h('div', { class: 'sys-actions' }, h('button', { class: 'btn primary', onclick: save }, 'Сохранить'),
+          h('button', { class: 'btn', onclick: () => { tuyaEdit = null; render(); } }, 'Отмена')));
+    };
+    const status = (d) => (d.online ? `в сети${d.kind ? ` · ${d.kind}` : ''}` : d.error ?? 'не отвечает');
+    return section('tuya', 'light', 'Tuya', t.devices.length ? [online === t.devices.length ? 'ok' : 'bad', `в сети ${online} из ${t.devices.length}`] : ['', 'нет устройств'],
+      hint('Лампы и розетки Tuya (Smart Life) в той же сети: управление напрямую, без облака. Появляются в панели и в правилах: power, brightness, color_temp, color.'),
+      t.devices.length ? h('ul', { class: 'sys-list' }, t.devices.map((d) => h('li', { class: 'sys-xdev' },
+        tuyaEdit === d.id ? form(d) : h('div', { class: 'sys-item' },
+          h('span', { class: 'sys-grow' }, h('b', {}, d.name), h('span', { class: 'muted' }, ` · ${d.host} · ${d.version} · `), h('span', { class: d.online ? 'muted' : 'ed-issue' }, status(d))),
+          h('button', { class: 'btn', onclick: () => { tuyaEdit = d.id; render(); } }, 'Изменить'),
+          twoStep(`tuya:${d.id}`, 'Убрать', 'Точно убрать?', run(() => api('/api/system/tuya/remove', { id: d.id }), 'Убрано')))))) : null,
+      tuyaEdit === '' ? form(null) : h('div', { class: 'sys-actions' }, h('button', { class: 'btn', onclick: () => { tuyaEdit = ''; render(); } }, 'Добавить устройство')));
+  }
+
   // The Xiaomi cloud: only for the vacuum's map picture. Sign-in by QR in Mi Home, no password here.
   function cloudBlock(c) {
     if (!c) return null;
@@ -309,7 +344,7 @@ export function createSystem(root, { onError, toast }) {
       h('div', { class: 'sys-page' },
         h('h2', { class: 'ed-title sys-page-title' }, 'Система'),
         h('nav', { class: 'sys-nav', 'aria-label': 'Разделы системы' }, SECTIONS.map(([id, label]) => h('button', { class: 'chip-btn', onclick: () => jump(id) }, label))),
-        containerBanner(), cubeCard(), telegramCard(), aiCard(), placeCard(), xiaomiCard(), roomsCard(), devicesCard(), backupsCard(), accessCard(), logCard()));
+        containerBanner(), cubeCard(), telegramCard(), aiCard(), placeCard(), xiaomiCard(), tuyaCard(), roomsCard(), devicesCard(), backupsCard(), accessCard(), logCard()));
   }
 
   async function load() {

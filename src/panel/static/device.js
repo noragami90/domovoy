@@ -19,7 +19,7 @@ function healthLines(d) {
   lines.push(h('li', {}, hl.lastSeen ? `Последний раз присылал данные ${ago(hl.lastSeen)} назад (${clock(hl.lastSeen)})` : 'С запуска движка ещё ничего не присылал'));
   lines.push(h('li', { class: 'muted' }, hl.usualGapMs ? `Обычно присылает ${every(hl.usualGapMs)}`
     : hl.measured ? 'Обычный ритм ещё считается — нужно хотя бы полдня его сообщений'
-      : d.id.startsWith('xiaomi:') ? 'Движок опрашивает его сам; если перестанет отвечать — станет «не в сети»'
+      : d.id.startsWith('xiaomi:') || d.id.startsWith('tuya:') ? 'Движок опрашивает его сам; если перестанет отвечать — станет «не в сети»'
         : 'Присылает данные только при изменениях — за ним следит «не в сети» от CUBE'));
   if (hl.silentForMs) lines.push(h('li', { class: 'warn' }, `Молчит дольше обычного: нет данных ${ago(Date.now() - hl.silentForMs)}`));
   const battery = d.attrs.find((a) => a.key === 'battery');
@@ -96,7 +96,7 @@ export function createDevicePage(root, { onError, toast, simulator }) {
       box);
   }
 
-  // Xiaomi: commands as buttons, settings as a list / −+ / on-off; rarely used ones fold under "Ещё настройки".
+  // Xiaomi and Tuya: commands as buttons, settings as a list / −+ / on-off / a colour; rarely used ones fold under "Ещё настройки".
   function xiaomiControls(d) {
     const c = d.controls;
     if (!c || !d.online) return null;
@@ -109,6 +109,10 @@ export function createDevicePage(root, { onError, toast, simulator }) {
         return h('span', { class: 'ctl' }, label,
           h('button', { class: `btn${on ? ' on' : ''}`, onclick: () => void control(s.key, 'on') }, 'Вкл'),
           h('button', { class: `btn${on ? '' : ' on'}`, onclick: () => void control(s.key, 'off') }, 'Выкл'));
+      }
+      if (s.kind === 'color') {
+        const hex = typeof cur?.value === 'string' && /^#[0-9a-f]{6}$/i.test(cur.value) ? cur.value : '#ffffff';
+        return h('span', { class: 'ctl' }, label, h('input', { type: 'color', class: 'ctl-color', value: hex, 'aria-label': attrLabel(s.key), onchange: (e) => void control(s.key, e.target.value) }));
       }
       if (s.kind === 'list') {
         return h('span', { class: 'ctl' }, label, h('select', { 'aria-label': attrLabel(s.key), onchange: (e) => void control(s.key, e.target.value) },

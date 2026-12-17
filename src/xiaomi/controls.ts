@@ -10,7 +10,7 @@ import { TV_KEYS } from './tv.ts';
 export interface DeviceControls {
   main: string[];                                   // the readings worth a glance, in this order
   commands: { value: string; label: string }[];     // attr "command"
-  settings: { key: string; kind: 'list' | 'range' | 'bool'; values?: string[]; labels?: string[]; min?: number; max?: number; step?: number; extra: boolean }[];
+  settings: { key: string; kind: 'list' | 'range' | 'bool' | 'color'; values?: string[]; labels?: string[]; min?: number; max?: number; step?: number; extra: boolean }[];
   rooms?: { maps: VacuumMap[]; rooms: VacuumRoom[]; canSwitchMap: boolean }; // a vacuum that cleans by room
 }
 

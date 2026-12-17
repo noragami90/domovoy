@@ -59,6 +59,17 @@ const configSchema = z.object({
       mac: z.string().trim().toLowerCase().regex(/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/, 'MAC вида aa:bb:cc:dd:ee:ff').optional(), // tv: Wake-on-LAN
     }).strict()).default({}),
   }).strict().default({ poll_seconds: 30, devices: {} }),
+  // Tuya Wi-Fi devices (bulbs, plugs) over the local network. Key: a short latin id; the local_key is
+  // TUYA_KEY_<ID> in .env (from the Tuya cloud once: npm run tuya -- help).
+  tuya: z.object({
+    poll_seconds: z.number().int().min(5).max(3600).default(30),
+    devices: z.record(z.string().regex(/^[a-z0-9_]+$/, 'id устройства Tuya: латиница, цифры, _'), z.object({
+      name: z.string().trim().min(1).max(60),
+      host: z.string().trim().min(1),
+      device_id: z.string().trim().regex(/^[A-Za-z0-9]{10,32}$/, 'device_id Tuya — латиница и цифры, как в приложении (bf…)'),
+      version: z.enum(['3.1', '3.3', '3.4', '3.5']).default('3.3'),
+    }).strict()).default({}),
+  }).strict().default({ poll_seconds: 30, devices: {} }),
   // Rooms in the order they are shown.
   rooms: z.array(z.string().trim().min(1).max(40)).default([]),
 }).strict();
@@ -70,6 +81,7 @@ export type Config = z.output<typeof configSchema> & {
   anthropicKey: string | undefined;
   anthropicWorkspace: string | undefined;
   xiaomiTokens: Record<string, string>; // XIAOMI_TOKEN_<ID> by device id
+  tuyaKeys: Record<string, string>;     // TUYA_KEY_<ID> by device id
   configPath: string;
   cubeUrlFromEnv: boolean;  // CUBE_URL is set: the address is managed outside (docker-compose), the panel only shows it
   chatsFromEnv: boolean;
@@ -124,6 +136,10 @@ export function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env): 
     xiaomiTokens: Object.fromEntries(Object.keys(cfg.xiaomi.devices).flatMap((id) => {
       const t = env[`XIAOMI_TOKEN_${id.toUpperCase()}`]?.trim();
       return t ? [[id, t]] : [];
+    })),
+    tuyaKeys: Object.fromEntries(Object.keys(cfg.tuya.devices).flatMap((id) => {
+      const k = env[`TUYA_KEY_${id.toUpperCase()}`];
+      return k ? [[id, k]] : [];
     })),
     configPath: resolve(path),
     cubeUrlFromEnv: !!env.CUBE_URL,

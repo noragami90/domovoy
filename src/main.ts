@@ -22,6 +22,7 @@ import { SystemControl } from './system/control.ts';
 import { mergeEnv, parseEnvFile, saveEnvValue } from './system/envfile.ts';
 import { Settings } from './system/settings.ts';
 import { XiaomiLink } from './xiaomi/link.ts';
+import { TuyaLink } from './tuya/link.ts';
 import { decodeSession, encodeSession, XiaomiCloud } from './xiaomi/cloud.ts';
 import { VacuumMaps } from './xiaomi/vacuum-map.ts';
 import { stateForSet } from './cube/normalize.ts';
@@ -89,8 +90,9 @@ async function main(): Promise<void> {
   const engine: Engine = new Engine({
     rules, store, clock: realClock, notifier, log, onChange: () => panel?.changed(),
     actuator: (id, state): Promise<void> => cubeLink.actuator(id, state),
-    // Xiaomi devices go to their own link; everything else is a CUBE write as before.
+    // Xiaomi and Tuya devices go to their own links; everything else is a CUBE write as before.
     writer: (d, attr, value): Promise<void> => (d.source === 'xiaomi' ? xiaomi.write(d.id, attr, value)
+      : d.source === 'tuya' ? tuya.write(d.id, attr, value)
       : d.source === 'weather' ? Promise.reject(new Error('погоду только читают'))
         : cubeLink.actuator(d.id, stateForSet(attr, value))),
     vars: config.vars, protectedDevices: config.protected, deviceSettings: config.devices,
@@ -126,6 +128,22 @@ async function main(): Promise<void> {
     if (next.size) void next.start(AbortSignal.any([abort.signal, xiaomiAbort.signal])).catch((e) => log(`Xiaomi: ${(e as Error).message}`));
   };
   startXiaomi();
+  // Tuya devices (bulbs) the same way: rebuilt when edited in the panel (Система → Tuya).
+  let tuya!: TuyaLink;
+  let tuyaAbort: AbortController | undefined;
+  const startTuya = () => {
+    const before = tuya ? tuya.status().map((s) => s.id) : [];
+    tuyaAbort?.abort();
+    const next: TuyaLink = new TuyaLink({
+      devices: config.tuya.devices, keys: config.tuyaKeys, log, pollMs: config.tuya.poll_seconds * 1000,
+      sink: { upsertDevice: (d) => { if (tuya !== next) return Promise.resolve(); if (d.online) health.touch(d.id); return engine.upsertDevice(d); } },
+    });
+    tuya = next;
+    for (const id of before) if (!config.tuya.devices[id]) void engine.handleCubeEvent({ type: 'removed', id: `tuya:${id}` });
+    tuyaAbort = new AbortController();
+    if (next.size) void next.start(AbortSignal.any([abort.signal, tuyaAbort.signal])).catch((e) => log(`Tuya: ${(e as Error).message}`));
+  };
+  startTuya();
   // Outdoor weather for the home screen and for rules (the virtual device "Погода"); the place is read on every fetch.
   const weather = new WeatherService({
     place: () => config.location, log,
@@ -183,6 +201,7 @@ async function main(): Promise<void> {
       telegram: startBot,
       ai: () => { drafter = makeDrafter(); },
       xiaomi: startXiaomi,
+      tuya: startTuya,
       password: (pw) => panel?.setPassword(pw),
       place: () => void weather.refresh(),
     },
@@ -190,6 +209,7 @@ async function main(): Promise<void> {
     telegramBot: () => bot?.username() ?? null,
     aiEnabled: () => !!drafter,
     xiaomiStatus: () => xiaomi.status(),
+    tuyaStatus: () => tuya.status(),
     cloud: () => cloud,
     event: (text) => { store.addEvent(Date.now(), 'manual', 'system', `Панель: ${text}`); panel?.changed(); },
   });
@@ -209,12 +229,12 @@ async function main(): Promise<void> {
     panel = await startPanel({
       engine, store, port: config.panel.port, host: config.panel.host, timezone: config.timezone, log, password,
       presenceToken: config.presenceToken, library, notifications, health, telegram: () => !!bot,
-      link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms, controls: (id) => xiaomi.controls(id), weather: () => weather.current(),
+      link: () => link, simulator: () => cubeLink.isSimulator(), cubeUrl: config.cube.url, system, rooms: () => config.rooms, controls: (id) => (id.startsWith('tuya:') ? tuya.controls(id) : xiaomi.controls(id)), weather: () => weather.current(),
       vacuum: {
         map: (id, fresh) => { const d = xiaomi.device(id); if (!d) throw new Error('нет такого пылесоса'); return maps.picture(id, d.dev, d.model, fresh).then((p) => { xiaomi.mergeMapRooms(id, p.rooms); return p; }); },
         refreshRooms: async (id) => { const r = await xiaomi.refreshRooms(id); if (!r) throw new Error('этот пылесос не убирает по комнатам'); return r; },
       },
-      refresh: (id) => xiaomi.refresh(id),
+      refresh: (id) => (id.startsWith('tuya:') ? tuya.refresh(id) : xiaomi.refresh(id)),
       replay: (rule, hours) => replay({
         store, rule, devices: engine.deviceList(), from: Date.now() - hours * 3_600_000, to: Date.now(),
         scenes: engine.scenes, vars: config.vars, people: config.people, timezone: config.timezone, place: config.location,

@@ -23,7 +23,7 @@
 //   GET  /api/devices/:id           device page: values, health, rules and scenes using it, recent events
 //   GET  /api/devices/:id/map?fresh=1  a vacuum's map picture from the Xiaomi cloud
 //   POST /api/devices/:id/rooms/refresh  read a vacuum's maps and rooms again
-//   POST /api/devices/:id/refresh   read a Xiaomi device now → {"id", "online", "attrs": {"power": "on"}}
+//   POST /api/devices/:id/refresh   read a Xiaomi or Tuya device now → {"id", "online", "attrs": {"power": "on"}}
 //   POST /api/screens               {"screens": [{"name": "Дом", "panels": ["clock", "room:Кухня"]}]} or {"reset": true}
 //   POST /api/sim/state, /api/sim/seed — only when CUBE is the simulator
 // POSTs must be JSON from this same page (Origin), so another site cannot press buttons.
@@ -83,7 +83,7 @@ export interface PanelOptions {
   rooms?: () => string[];
   controls?: (id: string) => DeviceControls | null; // Xiaomi commands and settings
   vacuum?: { map(id: string, fresh: boolean): Promise<MapPicture>; refreshRooms(id: string): Promise<unknown> };
-  refresh?: (id: string) => Promise<Device | null>; // read a Xiaomi device now, not at the next poll
+  refresh?: (id: string) => Promise<Device | null>; // read a Xiaomi or Tuya device now, not at the next poll
   weather?: () => Weather | null;
 }
 

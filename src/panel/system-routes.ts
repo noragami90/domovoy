@@ -20,6 +20,8 @@
 //   POST /api/system/place           {"lat": 41.7151, "lon": 44.8271} — for sunrise/sunset and the weather
 //   POST /api/system/xiaomi          {"id": "vacuum", "name": "Пылесос", "host": "192.168.1.50", "kind": "miio" | "tv", "token"?: "…" | null, "mac"?: "aa:bb:…" | null}
 //   POST /api/system/xiaomi/remove   {"id": "vacuum"}
+//   POST /api/system/tuya            {"id": "lamp", "name": "Лампа", "host": "192.168.1.60", "deviceId": "bf…", "version": "3.3", "key"?: "…" | null}
+//   POST /api/system/tuya/remove     {"id": "lamp"}
 //   POST /api/system/xiaomi/cloud/qr     start the QR sign-in to the Xiaomi cloud (for the vacuum map)
 //   POST /api/system/xiaomi/cloud/logout forget the cloud session
 //   POST /api/system/adopt           copy the container's variables into the settings files
@@ -113,6 +115,16 @@ export async function systemRoute(req: IncomingMessage, res: ServerResponse, pat
     if (path === '/api/system/xiaomi/remove') {
       if (typeof body.id !== 'string') throw new HttpError(400, 'нужен id');
       sys.settings.removeXiaomi(body.id);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/tuya') {
+      if (typeof body.id !== 'string' || typeof body.name !== 'string' || typeof body.host !== 'string' || typeof body.deviceId !== 'string') throw new HttpError(400, 'нужны id, name, host и deviceId');
+      sys.settings.saveTuya(body.id, { name: body.name, host: body.host, deviceId: body.deviceId, version: String(body.version ?? '3.3') }, opt(body.key));
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/system/tuya/remove') {
+      if (typeof body.id !== 'string') throw new HttpError(400, 'нужен id');
+      sys.settings.removeTuya(body.id);
       return json(res, 200, { ok: true });
     }
     if (path === '/api/system/xiaomi/cloud/qr') return json(res, 200, await sys.settings.cloudQr());

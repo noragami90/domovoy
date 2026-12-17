@@ -1,5 +1,5 @@
 // Settings that used to live in container variables, now set from the panel ("Система"):
-// Telegram bot token, Claude key, Xiaomi devices and their tokens, the panel password, the place (sun and weather). Secrets go to
+// Telegram bot token, Claude key, Xiaomi and Tuya devices and their keys, the panel password, the place (sun and weather). Secrets go to
 // .env next to config.yaml, the rest to config.yaml; every change applies at once (no restart).
 // A variable still set in the container's own environment wins at every start, so the panel shows it
 // as "from the container" and refuses to change it; "adopt" copies such values into the files, after
@@ -8,6 +8,8 @@ import { writeFileSync } from 'node:fs';
 import { parseXiaomiDevices, type Config } from '../config.ts';
 import type { CloudStatus, XiaomiCloud } from '../xiaomi/cloud.ts';
 import type { XiaomiStatus } from '../xiaomi/link.ts';
+import type { TuyaStatus } from '../tuya/link.ts';
+import type { TuyaVersion } from '../tuya/protocol.ts';
 import { editConfigFile, setList, setValue } from './config-file.ts';
 import { saveEnvValue } from './envfile.ts';
 import type { Weather } from '../weather/weather.ts';
@@ -22,12 +24,14 @@ export interface SettingsDeps {
     telegram(token: string | null): void;
     ai(key: string | null, workspace: string | null): void;
     xiaomi(): void;
+    tuya?(): void;
     password(password: string): void;
     place?(): void;                            // the place changed: fetch the weather for it
   };
   telegramBot: () => string | null;           // @username once the bot answered
   aiEnabled: () => boolean;
   xiaomiStatus: () => XiaomiStatus[];
+  tuyaStatus?: () => TuyaStatus[];
   cloud?: () => XiaomiCloud;                  // the vacuum map's cloud sign-in
   weather?: () => Weather | null;
   event: (text: string) => void;
@@ -45,10 +49,16 @@ export interface SettingsOverview {
     devices: { id: string; name: string; host: string; kind: 'miio' | 'tv'; mac: string | null; hasToken: boolean; tokenFromContainer: boolean; online: boolean; model: string | null; error: string | null }[];
     cloud: CloudStatus | null;                // null: no cloud in this build (tests)
   };
+  tuya: {
+    devices: { id: string; name: string; host: string; deviceId: string; version: TuyaVersion; hasKey: boolean; keyFromContainer: boolean; online: boolean; kind: string | null; error: string | null }[];
+  };
 }
 
-const KNOWN = /^(CUBE_URL|CUBE_TOKEN|TELEGRAM_BOT_TOKEN|TELEGRAM_CHATS|ANTHROPIC_API_KEY|ANTHROPIC_WORKSPACE_ID|PANEL_PASSWORD|PRESENCE_TOKEN|XIAOMI_DEVICES|XIAOMI_TOKEN_[A-Z0-9_]+)$/;
+const KNOWN = /^(CUBE_URL|CUBE_TOKEN|TELEGRAM_BOT_TOKEN|TELEGRAM_CHATS|ANTHROPIC_API_KEY|ANTHROPIC_WORKSPACE_ID|PANEL_PASSWORD|PRESENCE_TOKEN|XIAOMI_DEVICES|XIAOMI_TOKEN_[A-Z0-9_]+|TUYA_KEY_[A-Z0-9_]+)$/;
 const tokenVar = (id: string) => `XIAOMI_TOKEN_${id.toUpperCase()}`;
+const keyVar = (id: string) => `TUYA_KEY_${id.toUpperCase()}`;
+// A local_key may hold any printable character, quotes and # included: kept in single quotes in .env.
+const quoted = (v: string) => `'${v}'`;
 
 export class Settings {
   private readonly d: SettingsDeps;
@@ -64,6 +74,7 @@ export class Settings {
   overview(): SettingsOverview {
     const { config } = this.d;
     const status = new Map(this.d.xiaomiStatus().map((s) => [s.id, s]));
+    const tuya = new Map((this.d.tuyaStatus?.() ?? []).map((s) => [s.id, s]));
     return {
       container: [...this.d.fromContainer].filter((k) => KNOWN.test(k)).sort(),
       adopted: [...this.adopted].sort(),
@@ -81,6 +92,15 @@ export class Settings {
           };
         }),
         cloud: this.d.cloud?.().status() ?? null,
+      },
+      tuya: {
+        devices: Object.entries(config.tuya.devices).map(([id, x]) => {
+          const s = tuya.get(id);
+          return {
+            id, name: x.name, host: x.host, deviceId: x.device_id, version: x.version, hasKey: !!config.tuyaKeys[id],
+            keyFromContainer: this.container(keyVar(id)), online: s?.online ?? false, kind: s?.kind ?? null, error: s?.error ?? null,
+          };
+        }),
       },
     };
   }
@@ -194,6 +214,46 @@ export class Settings {
     this.d.event(`Xiaomi: «${dev.name}» убрано`);
   }
 
+  // ── Tuya ──
+
+  // Adds or edits a device; key undefined keeps the saved one, null removes it.
+  saveTuya(id: string, dev: { name: string; host: string; deviceId: string; version: string }, key?: string | null): void {
+    const { config } = this.d;
+    if (!/^[a-z0-9_]{1,30}$/.test(id)) throw new Error('id устройства: латиница в нижнем регистре, цифры, _ (например lamp_kitchen)');
+    const name = dev.name.trim();
+    const host = dev.host.trim();
+    const deviceId = dev.deviceId.trim();
+    if (!name || name.length > 60) throw new Error('имя — от 1 до 60 знаков');
+    if (!/^[\w.-]+$/.test(host)) throw new Error('адрес — IP вида 192.168.1.60');
+    if (!/^[A-Za-z0-9]{10,32}$/.test(deviceId)) throw new Error('device_id — латиница и цифры, как в приложении или в npm run tuya -- scan');
+    if (!['3.1', '3.3', '3.4', '3.5'].includes(dev.version)) throw new Error('версия протокола — 3.1, 3.3, 3.4 или 3.5 (видна в npm run tuya -- scan)');
+    const version = dev.version as TuyaVersion;
+    if (key !== undefined) {
+      this.guard(keyVar(id), 'Ключ этого устройства');
+      const clean = key?.trim() || null;
+      if (clean !== null && (clean.length !== 16 || !/^[\x20-\x7e]+$/.test(clean))) throw new Error('local_key — ровно 16 знаков (буквы, цифры, знаки)');
+      saveEnvValue(this.d.envPath, keyVar(id), clean === null ? null : quoted(clean));
+      if (clean) config.tuyaKeys[id] = clean; else delete config.tuyaKeys[id];
+    }
+    const before = config.tuya.devices[id];
+    const entry = { name, host, device_id: deviceId, version };
+    editConfigFile(config.configPath, setValue(['tuya', 'devices', id], entry));
+    config.tuya.devices[id] = entry;
+    this.d.apply.tuya?.();
+    this.d.event(`Tuya: «${name}» (${host}) ${before ? 'изменено' : 'добавлено'}`);
+  }
+
+  removeTuya(id: string): void {
+    const { config } = this.d;
+    const dev = config.tuya.devices[id];
+    if (!dev) throw new Error(`нет устройства Tuya «${id}»`);
+    editConfigFile(config.configPath, setValue(['tuya', 'devices', id], null));
+    if (!this.container(keyVar(id))) { saveEnvValue(this.d.envPath, keyVar(id), null); delete config.tuyaKeys[id]; }
+    delete config.tuya.devices[id];
+    this.d.apply.tuya?.();
+    this.d.event(`Tuya: «${dev.name}» убрано`);
+  }
+
   // ── container variables → files ──
 
   // Copies every known variable the container sets into .env / config.yaml / the password file.
@@ -209,6 +269,7 @@ export class Settings {
       else if (key === 'XIAOMI_DEVICES') {
         for (const [id, dev] of Object.entries(parseXiaomiDevices(value))) edits.push(setValue(['xiaomi', 'devices', id], { name: dev.name, host: dev.host, ...(dev.kind === 'tv' ? { kind: 'tv' } : {}), ...(dev.mac ? { mac: dev.mac } : {}) }));
       } else if (key === 'PANEL_PASSWORD') writeFileSync(this.d.passwordFile, `${value}\n`, { mode: 0o600 });
+      else if (key.startsWith('TUYA_KEY_')) saveEnvValue(this.d.envPath, key, quoted(value));
       else saveEnvValue(this.d.envPath, key, value);
       moved.push(key);
       this.adopted.add(key);

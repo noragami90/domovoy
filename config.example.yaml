@@ -53,6 +53,16 @@ xiaomi:
 # mac телевизора — для включения по сети (Wake-on-LAN); на самом телевизоре включи
 # «Включение по сети» / сетевой режим ожидания. Без mac его можно только выключить.
 
+# Лампы и розетки Tuya (Smart Life) по Wi-Fi — напрямую по домашней сети, без облака. Ключ — короткий id латиницей.
+# Ключ устройства (local_key, 16 знаков) — строка TUYA_KEY_<ID>='…' в .env или в панели: Система → Tuya.
+# Адрес, device_id и версию покажет npm run tuya -- scan; где взять ключ — npm run tuya -- help.
+# Проверка: npm run tuya -- check. В правилах у лампы: power, brightness (1–100), color_temp (0 тёплый – 100 холодный),
+# color ("#ff8800" или словом: красный, синий…), mode (white, colour, scene, music).
+tuya:
+  poll_seconds: 30
+  devices: {}
+#    lamp_kitchen: { name: Лампа на кухне, host: 192.168.1.60, device_id: bf0123456789abcdefgh, version: "3.3" }
+
 # Веб-панель: правила, устройства, «почему». Без пароля — только для домашней сети.
 panel:
   port: 8080

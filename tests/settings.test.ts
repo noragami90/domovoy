@@ -26,6 +26,7 @@ function setup(fileEnv: Record<string, string> = {}, container: Record<string, s
       telegram: (t) => applied.push(`telegram:${t ? 'on' : 'off'}`),
       ai: (k) => applied.push(`ai:${k ? 'on' : 'off'}`),
       xiaomi: () => applied.push('xiaomi'),
+      tuya: () => applied.push('tuya'),
       password: () => applied.push('password'),
       place: () => applied.push('place'),
     },
@@ -83,6 +84,26 @@ test('settings: Xiaomi devices in config.yaml, their tokens in .env', () => {
   assert.equal(s.env().XIAOMI_TOKEN_HUM, undefined);
   assert.doesNotMatch(s.yaml(), /hum:/);
   assert.equal(s.applied.filter((a) => a === 'xiaomi').length, 4);
+});
+
+test('settings: Tuya devices in config.yaml, their local_key in .env (any characters survive)', () => {
+  const s = setup();
+  const key = `"a#b'c d|e$f{g}h"`.slice(0, 16);
+  assert.equal(key.length, 16);
+  assert.throws(() => s.settings.saveTuya('lamp', { name: 'Лампа', host: '192.168.1.60', deviceId: 'bf0123456789abcdef', version: '3.3' }, 'short'), /16 знаков/);
+  assert.throws(() => s.settings.saveTuya('lamp', { name: 'Лампа', host: '192.168.1.60', deviceId: 'bf0123456789abcdef', version: '3.2' }), /3\.1, 3\.3/);
+  s.settings.saveTuya('lamp', { name: 'Лампа', host: '192.168.1.60', deviceId: 'bf0123456789abcdef', version: '3.4' }, key);
+  assert.equal(s.env().TUYA_KEY_LAMP, key);
+  assert.equal(s.config.tuyaKeys.lamp, key);
+  assert.equal(loadConfig(s.configPath, s.env()).tuyaKeys.lamp, key, 'read back after a restart');
+  assert.deepEqual(loadConfig(s.configPath, s.env()).tuya.devices.lamp, { name: 'Лампа', host: '192.168.1.60', device_id: 'bf0123456789abcdef', version: '3.4' });
+  assert.deepEqual(s.settings.overview().tuya.devices.map((d) => [d.id, d.hasKey, d.version]), [['lamp', true, '3.4']]);
+  s.settings.saveTuya('lamp', { name: 'Лампа на кухне', host: '192.168.1.60', deviceId: 'bf0123456789abcdef', version: '3.4' }); // key kept
+  assert.equal(s.env().TUYA_KEY_LAMP, key);
+  s.settings.removeTuya('lamp');
+  assert.equal(s.env().TUYA_KEY_LAMP, undefined);
+  assert.equal(loadConfig(s.configPath, s.env()).tuya.devices.lamp, undefined);
+  assert.deepEqual(s.applied, ['tuya', 'tuya', 'tuya']);
 });
 
 test('settings: container variables are shown, guarded, and adopted into the files', () => {

@@ -62,6 +62,7 @@ export function deviceIcon(d) {
   if (/vacuum/i.test(d.category ?? '')) return 'vacuum';
   if (/humidifier|purifier/i.test(d.category ?? '')) return 'drop';
   if (/television|^tv$/i.test(d.category ?? '')) return 'tv';
+  if (/^light$/i.test(d.category ?? '')) return 'light';
   if (keys.includes('leak')) return 'drop';
   if (keys.includes('open')) return 'door';
   if (keys.includes('motion') || keys.includes('detected')) return 'motion';

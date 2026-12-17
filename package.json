@@ -15,7 +15,8 @@
     "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "why": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/why.ts",
-    "xiaomi": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/xiaomi.ts"
+    "xiaomi": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/xiaomi.ts",
+    "tuya": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/tuya.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
