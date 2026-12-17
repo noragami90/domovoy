@@ -161,11 +161,11 @@ test('bulb layouts: B (20–24), A (1–5), C (white dimmable), and a plain plug
   const b = detect({ 20: true, 21: 'colour', 22: 10, 23: 1000, 24: '0078 03e8 01f4'.replace(/ /g, ''), 26: 0 });
   assert.deepEqual(b.kind === 'bulb' && [b.type, b.dp], ['B', { power: '20', mode: '21', brightness: '22', temp: '23', colour: '24' }]);
   assert.deepEqual(toAttrs(b, { 20: true, 21: 'colour', 22: 10, 23: 1000, 24: '007803e801f4' }), { power: 'on', mode: 'colour', brightness: 50, color_temp: 100, color: '#00ff00' });
-  assert.deepEqual(toAttrs(b, { 20: false, 21: 'white', 22: 1000, 23: 0, 24: '007803e801f4' }), { power: 'off', mode: 'white', brightness: 100, color_temp: 0, color: '#00ff00' });
+  assert.deepEqual(toAttrs(b, { 20: false, 21: 'white', 22: 1000, 23: 0, 24: '007803e801f4' }), { power: 'off', mode: 'white', brightness: 100, color_temp: 0 });
 
   const a = detect({ 1: true, 2: 'white', 3: 255, 4: 128, 5: 'ff00000000ffff' });
   assert.equal(a.kind === 'bulb' && a.type, 'A');
-  assert.deepEqual(toAttrs(a, { 1: true, 2: 'scene_2', 3: 128, 4: 0, 5: 'ff00000000ffff' }), { power: 'on', mode: 'scene', brightness: 50, color_temp: 0, color: '#ff0000' });
+  assert.deepEqual(toAttrs(a, { 1: true, 2: 'scene_2', 3: 128, 4: 0, 5: 'ff00000000ffff' }), { power: 'on', mode: 'scene', brightness: 50, color_temp: 0 });
 
   const c = detect({ 1: true, 2: 25, 3: 0 });
   assert.equal(c.kind === 'bulb' && c.type, 'C');
@@ -183,6 +183,7 @@ test('bulb layouts: B (20–24), A (1–5), C (white dimmable), and a plain plug
 test('writes: brightness, warm/cold white, colour (keeps the brightness), mode, and clear refusals', () => {
   const b = detect({ 20: true, 21: 'white', 22: 500, 23: 300, 24: '000003e803e8' });
   const white = toAttrs(b, { 20: true, 21: 'white', 22: 500, 23: 300, 24: '000003e803e8' });
+  assert.equal('color' in white, false, 'white mode: the stored colour is not shown');
   assert.deepEqual(planSet(b, 'brightness', 40, white), { 22: 400 });
   assert.deepEqual(planSet(b, 'brightness', '1%', white), { 22: 10 }, 'never below the lamp minimum');
   assert.deepEqual(planSet(b, 'color_temp', 0, white), { 21: 'white', 23: 0 });

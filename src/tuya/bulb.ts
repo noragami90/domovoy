@@ -64,7 +64,9 @@ export function toAttrs(p: Profile, dps: Dps): Attrs {
   else if (typeof bright === 'number') a.brightness = Math.max(1, pct(bright, p.max));
   const temp = p.dp.temp ? dps[p.dp.temp] : undefined;
   if (typeof temp === 'number') a.color_temp = pct(temp, p.max);
-  if (hsv) a.color = rgbHex(hsvToRgb(hsv.h, hsv.s, hsv.v === 0 ? 0 : 1)); // the colour itself, at full brightness
+  // The colour itself, at full brightness — only while the lamp shows it: in white mode the colour point
+  // still holds the last colour used, which would read as "the lamp is red".
+  if (hsv && (!a.mode || a.mode === 'colour')) a.color = rgbHex(hsvToRgb(hsv.h, hsv.s, hsv.v === 0 ? 0 : 1));
   return a;
 }
 
